@@ -3,55 +3,77 @@ import { Bar, Card, Chip, CopyButton, Empty, Meter, Sparkline, StatusDot } from 
 import { logLevel, useGpuHistory, useLogs } from "../hooks.ts";
 import { endpointOf, modeName, modeOf, runtimeName } from "../config/runtime.ts";
 import { duration, gb, percent, speed } from "../lib/format.ts";
-import { isActive, useModelActions } from "../modelActions.ts";
+import { instanceOf, useModelActions } from "../modelActions.ts";
 import { go, useApp } from "../store.tsx";
-import type { GpuInfo, GpuSample, ModelState, Status } from "../types/api.ts";
+import type { GpuInfo, GpuSample, ModelInstance, Status } from "../types/api.ts";
 
-const STATE_TITLE: Record<ModelState, string> = { running: "Đang chạy", starting: "Đang khởi động…", stopped: "Không có model nào chạy" };
-
-function stateDescription(status: Status): string {
-  if (status.state === "running") {
-    const parts = [status.runtime ? runtimeName(status.runtime) : "", status.mode ? modeName(status.mode) : ""];
-    if (status.uptime) parts.push(`đã chạy ${duration(status.uptime)}`);
-    if (status.load_seconds) parts.push(`nạp mất ${duration(status.load_seconds)}`);
-    if (!status.managed) parts.push("bật từ ngoài nền tảng");
-    return parts.filter(Boolean).join(" · ");
-  }
-  if (status.state === "starting") {
-    const elapsed = status.uptime ? ` (${duration(status.uptime)})` : "";
+function instanceDescription(instance: ModelInstance): string {
+  if (instance.state === "starting") {
+    const elapsed = instance.uptime ? ` (${duration(instance.uptime)})` : "";
     return `Đang nạp model vào GPU${elapsed}. Xem tiến trình ở trang Log.`;
   }
-  return "GPU rảnh, không tốn VRAM.";
+  const parts = [instance.runtime ? runtimeName(instance.runtime) : "", instance.mode ? modeName(instance.mode) : ""];
+  parts.push(`cổng ${instance.port}`);
+  if (instance.uptime) parts.push(`đã chạy ${duration(instance.uptime)}`);
+  if (instance.load_seconds) parts.push(`nạp mất ${duration(instance.load_seconds)}`);
+  if (!instance.managed) parts.push("bật từ ngoài nền tảng");
+  return parts.filter(Boolean).join(" · ");
+}
+
+function InstanceRow({ instance }: { instance: ModelInstance }) {
+  const { busy } = useApp();
+  const { stop } = useModelActions();
+  const endpoint = instance.state === "running" ? instance.url + endpointOf(instance.runtime, instance.mode) : null;
+
+  return (
+    <div className="list-row">
+      <StatusDot state={instance.state} />
+      <div className="grow">
+        <div className="strong">{instance.id}</div>
+        <div className="muted small">{instanceDescription(instance)}</div>
+        {endpoint && (
+          <div className="endpoint">
+            <code>POST {endpoint}</code>
+            <CopyButton text={endpoint} />
+          </div>
+        )}
+      </div>
+      <button type="button" className="btn sm" onClick={() => stop(instance.id)} disabled={busy}>
+        <Square size={14} /> Tắt
+      </button>
+    </div>
+  );
 }
 
 function RunningCard({ status }: { status: Status }) {
   const { busy } = useApp();
-  const { stop, shutdownWsl } = useModelActions();
-  const endpoint = status.state === "running" ? status.model_url + endpointOf(status.runtime, status.mode) : null;
+  const { stopAll, shutdownWsl } = useModelActions();
+  const running = status.instances.some((i) => i.state === "running");
 
   return (
     <Card title="Model đang chạy" className="hero">
-      <div className="hero-state">
-        <StatusDot state={status.state} />
-        <div>
-          <div className="hero-title">{status.current ?? STATE_TITLE[status.state]}</div>
-          <div className="muted">{stateDescription(status)}</div>
-        </div>
-      </div>
-      {endpoint && (
-        <div className="endpoint">
-          <code>POST {endpoint}</code>
-          <CopyButton text={endpoint} />
+      {status.instances.length === 0 && (
+        <div className="hero-state">
+          <StatusDot state="stopped" />
+          <div>
+            <div className="hero-title">Không có model nào chạy</div>
+            <div className="muted">GPU rảnh, không tốn VRAM.</div>
+          </div>
         </div>
       )}
+      <div className="list">
+        {status.instances.map((i) => (
+          <InstanceRow key={i.id} instance={i} />
+        ))}
+      </div>
       <div className="row wrap">
-        {status.state === "running" && (
+        {running && (
           <button type="button" className="btn primary" onClick={() => go("playground")}>
             <FlaskConical size={16} /> Thử model
           </button>
         )}
-        <button type="button" className="btn" onClick={stop} disabled={busy || status.state === "stopped"}>
-          <Square size={16} /> Tắt model
+        <button type="button" className="btn" onClick={stopAll} disabled={busy || status.instances.length === 0}>
+          <Square size={16} /> Tắt tất cả
         </button>
         <button type="button" className="btn danger" onClick={shutdownWsl} disabled={busy || !status.wsl}>
           <Power size={16} /> Tắt hẳn WSL
@@ -145,7 +167,8 @@ function QuickLaunch({ status }: { status: Status }) {
       )}
       <div className="list">
         {ready.map((m) => {
-          const active = isActive(status, m);
+          const instance = instanceOf(status, m);
+          const active = instance !== undefined;
           return (
             <div key={m.id} className={`list-row ${active ? "active" : ""}`}>
               <div className="grow">
@@ -155,7 +178,7 @@ function QuickLaunch({ status }: { status: Status }) {
                 </div>
               </div>
               {active ? (
-                <Chip kind="ok">{status.state === "running" ? "Đang chạy" : "Đang khởi động"}</Chip>
+                <Chip kind="ok">{instance.state === "running" ? "Đang chạy" : "Đang khởi động"}</Chip>
               ) : (
                 <button type="button" className="btn sm primary" disabled={busy} onClick={() => start(m)}>
                   <Play size={14} /> Bật

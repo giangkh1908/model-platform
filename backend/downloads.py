@@ -6,7 +6,7 @@ import re
 import threading
 import time
 
-from .config import DEFAULT_OPTIONS, HF, HOME, MODELS_DIR
+from .config import DEFAULT_OPTIONS, HF, MODELS_DIR
 from .core import LOG, popen_wsl, q, wsl
 from .hf import fit
 from .registry import REG
@@ -97,13 +97,9 @@ def _script(m: dict) -> str:
         inc = ["*.json", "*.txt", "*.model", "*/*fp16.safetensors"]
         steps.append(f"{HF} download {q(repo)} --local-dir {q(path)} {' '.join('--include ' + q(p) for p in inc)}")
         steps.append(f"test -f {q(path + '/model_index.json')} || {{ echo 'Thiếu model_index.json sau khi tải'; exit 1; }}")
-    else:  # decider: adapter + model gốc vào cache của Hugging Face
-        steps.append(f"{HF} download {q(repo)} --local-dir {q(path)} --exclude 'eval/*' --exclude 'training/*'")
-        base = m.get("base_model")
-        if base:
-            rev = (f"$(python3 -c \"import json;print(json.load(open('{path}/provenance.json'))"
-                   f".get('base_model_revision') or 'main')\" 2>/dev/null || echo main)")
-            steps.append(f"{HF} download {q(base)} --revision {rev} >/dev/null")
+    else:  # decider: trọng số đã gộp ở thư mục gốc; bỏ thư mục con (vision/: phần đọc ảnh chưa dùng)
+        steps.append(f"{HF} download {q(repo)} --local-dir {q(path)} --exclude '*/*'")
+        steps.append(f"test -f {q(path + '/decider_config.json')} || {{ echo 'Thiếu decider_config.json sau khi tải'; exit 1; }}")
     # Tắt Xet: Xet tải vào bộ nhớ đệm riêng rồi mới ghi file khi xong, nên không đo được tiến trình.
     return (f"set -e; export HF_HUB_DISABLE_PROGRESS_BARS=1 HF_HUB_ENABLE_HF_TRANSFER=0 HF_HUB_DISABLE_XET=1; "
             f"mkdir -p {q(path)}; " + "; ".join(steps) + "; echo __DONE__")
@@ -125,13 +121,10 @@ def _worker(m: dict) -> None:
 
     t = threading.Thread(target=reader, daemon=True)
     t.start()
-    base_cache = ""
-    if m["runtime"] == "decider" and m.get("base_model"):
-        base_cache = f" {HOME}/.cache/huggingface/hub/models--{m['base_model'].replace('/', '--')}"
     last_bytes, last_t = None, time.time()
     while proc.poll() is None:
         time.sleep(2)
-        _, out = wsl(f"du -sbL {q(path)}{base_cache} 2>/dev/null | awk '{{s+=$1}} END {{print s}}'", 10)
+        _, out = wsl(f"du -sbL {q(path)} 2>/dev/null | awk '{{s+=$1}} END {{print s}}'", 10)
         try:
             done = int(out.strip().splitlines()[-1])
         except (ValueError, IndexError):

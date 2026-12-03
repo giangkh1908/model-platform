@@ -124,6 +124,46 @@ def _base(card: dict) -> str | None:
     return base[0] if isinstance(base, list) else base
 
 
+def is_decider(names: list[str]) -> bool:
+    """Model ra quyết định của decider-ai (Mapika/decider-*): trọng số đã gộp + decider_config.json ở thư mục gốc."""
+    return "decider_config.json" in names and any(n.endswith(".safetensors") and "/" not in n for n in names)
+
+
+def _gguf_counterparts(repo: str) -> list[dict]:
+    params = {"filter": f"base_model:quantized:{repo}", "sort": "downloads", "direction": "-1", "limit": "20"}
+    found = _hf_get("https://huggingface.co/api/models?" + urllib.parse.urlencode(params))
+    ggufs = [d for d in found if "gguf" in (d.get("tags") or [])][:3]  # lọc lại ở đây, không tin hết vào filter
+    return [{"id": "llamacpp", "name": RUNTIME_NAMES["llamacpp"], "repo": d["id"],
+             "label": f"llama.cpp · {d['id']} ({d.get('downloads', 0):,} lượt tải)",
+             "note": f"Tải bản GGUF từ repo {d['id']} (bản quantize của model này)."} for d in ggufs]
+
+
+def _safetensors_counterpart(base: str) -> list[dict]:
+    names = [s["rfilename"] for s in hf_api(base).get("siblings", [])]
+    if not any(n.endswith(".safetensors") and "/" not in n for n in names):
+        return []
+    if "adapter_config.json" in names and not any(n.startswith("model") for n in names):
+        return []  # adapter LoRA, không chạy riêng được
+    return [{"id": "vllm", "name": RUNTIME_NAMES["vllm"], "repo": base, "label": f"vLLM · {base}",
+             "note": f"Tải bản safetensors gốc {base}."}]
+
+
+def counterparts(repo: str, card: dict, runtime: str, mode: str) -> list[dict]:
+    """Bản của cùng model chạy được bằng runtime kia (safetensors <-> GGUF), tìm theo base_model trên Hugging Face.
+    Không chuyển đổi định dạng; lỗi mạng hay HTTP thì bỏ qua để inspect vẫn trả kết quả."""
+    if mode not in ("chat", "embed", "rerank"):
+        return []
+    try:
+        if runtime == "vllm":
+            return _gguf_counterparts(repo)
+        base = _base(card)
+        if runtime == "llamacpp" and base and base != repo:
+            return _safetensors_counterpart(base)
+    except (OSError, ValueError, KeyError):
+        pass
+    return []
+
+
 def inspect(text: str) -> dict:
     repo = parse_repo(text)
     if not repo:
@@ -149,17 +189,11 @@ def inspect(text: str) -> dict:
            "license": card.get("license"), "downloads": info.get("downloads"), "likes": info.get("likes"),
            "updated": info.get("lastModified"), "gguf_files": [], "warnings": []}
 
-    if lib == "strands-decider" or "strands-decider" in tags:
-        base = _base(card)
-        base_size = 0
-        if base:
-            try:
-                bi = hf_api(base)
-                base_size = sum(s.get("size") or 0 for s in bi.get("siblings", []) if s["rfilename"].endswith(".safetensors"))
-            except (OSError, ValueError):
-                pass
-        own = sum(s.get("size") or 0 for s in sib if not s["rfilename"].startswith(("eval/", "training/")))
-        res.update(runtime="decider", base_model=base, size=own + base_size, weights=base_size)
+    if is_decider(names):
+        # Chỉ tải phần chữ ở thư mục gốc; thư mục vision/ (đọc ảnh) chưa dùng, xem downloads._script.
+        root = [s for s in sib if "/" not in s["rfilename"]]
+        weights = sum(s.get("size") or 0 for s in root if s["rfilename"].endswith(".safetensors"))
+        res.update(runtime="decider", base_model=_base(card), size=sum(s.get("size") or 0 for s in root), weights=weights)
     elif res["pipeline_tag"] == "text-to-speech":  # kiểm tra trước GGUF: repo giọng nói có thể kèm file .gguf
         total = sum(s.get("size") or 0 for s in sib)
         res.update(runtime="vieneu", mode="tts", size=total, weights=total, has_safetensors=True)
@@ -170,10 +204,14 @@ def inspect(text: str) -> dict:
         rec = next(f for f in files if f.get("recommended"))
         res.update(runtime="llamacpp", mode=guess_mode(repo, res["pipeline_tag"], tags, lib), gguf_files=files,
                    size=rec["size"], weights=rec["size"], base_model=_base(card))
-        # vLLM 0.34 đã bỏ bộ nạp GGUF, nên GGUF chỉ chạy bằng llama.cpp.
-        res["runtimes"] = [{"id": "llamacpp", "name": "llama.cpp",
+        # vLLM 0.34 đã bỏ bộ nạp GGUF, nên repo GGUF chỉ chạy bằng llama.cpp; vLLM chỉ qua bản safetensors gốc.
+        res["runtimes"] = [{"id": "llamacpp", "name": "llama.cpp", "repo": repo,
                             "note": "Runtime duy nhất chạy GGUF (vLLM 0.34 đã bỏ hỗ trợ GGUF). "
                                     "Muốn chạy bằng vLLM thì dán link bản safetensors của model."}]
+        others = counterparts(repo, card, "llamacpp", res["mode"])
+        if others:
+            res["runtimes"][0]["note"] = "Chạy bản GGUF này bằng llama.cpp."
+            res["runtimes"] += others
     elif "model_index.json" in names:  # pipeline diffusers (model sinh ảnh)
         # Chỉ lấy file trong thư mục con (unet/, vae/…); file gộp ở thư mục gốc là bản khác, không dùng chung
         fp16 = [s for s in sib if "/" in s["rfilename"] and s["rfilename"].endswith("fp16.safetensors")]
@@ -192,8 +230,13 @@ def inspect(text: str) -> dict:
         weights = sum(s.get("size") or 0 for s in sib if s["rfilename"].endswith(ext) and "/" not in s["rfilename"])
         mode = guess_mode(repo, res["pipeline_tag"], tags, lib)
         res.update(runtime="vllm", mode=mode, size=weights, weights=weights, has_safetensors=has_st)
-        res["runtimes"] = [{"id": "vllm", "name": "vLLM", "note": "Runtime duy nhất đọc được safetensors/bin. "
-                                                                   "Muốn chạy bằng llama.cpp thì dán link bản GGUF của model."}]
+        res["runtimes"] = [{"id": "vllm", "name": "vLLM", "repo": repo,
+                            "note": "Runtime duy nhất đọc được safetensors/bin. "
+                                    "Muốn chạy bằng llama.cpp thì dán link bản GGUF của model."}]
+        others = counterparts(repo, card, "vllm", mode)
+        if others:
+            res["runtimes"][0]["note"] = "Chạy bản safetensors này bằng vLLM."
+            res["runtimes"] += others
         tag = res["pipeline_tag"]
         if mode == "chat" and tag not in (None, "text-generation", "image-text-to-text", "conversational"):
             res["warnings"].append(f"Loại model là \"{tag}\", có thể không chat được.")
@@ -201,7 +244,8 @@ def inspect(text: str) -> dict:
         raise ValueError("Không có file safetensors, .bin hoặc GGUF: nền tảng chưa chạy được model này.")
     res.setdefault("mode", "decide" if res["runtime"] == "decider" else "chat")
     if res["runtime"] == "decider":
-        res["runtimes"] = [{"id": "decider", "name": "Strands Decider", "note": "Chỉ runtime này chạy được model ra quyết định."}]
+        res["runtimes"] = [{"id": "decider", "name": RUNTIME_NAMES["decider"],
+                            "note": "Chỉ runtime này chạy được model ra quyết định (model không sinh chữ, chỉ trả xác suất các lựa chọn)."}]
         res["modes"] = [{"id": "decide", "name": "Ra quyết định"}]
     else:
         res.setdefault("modes", MODES)

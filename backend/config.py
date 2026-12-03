@@ -23,15 +23,24 @@ FRONTEND_DIST = ROOT / "frontend" / "dist"
 
 PANEL_HOST, PANEL_PORT = "127.0.0.1", 8100
 DEV_ORIGINS = ["http://127.0.0.1:5173", "http://localhost:5173"]
-MODEL_PORT = 8000
+MODEL_PORT = 8000  # cổng đầu tiên trong dải
+MODEL_PORTS = range(MODEL_PORT, MODEL_PORT + 10)  # mỗi model đang chạy chiếm một cổng
 MODEL_URL = f"http://127.0.0.1:{MODEL_PORT}"
+
+
+def model_url(port: int) -> str:
+    return f"http://127.0.0.1:{port}"
+
+
 GPU_VRAM_GB = 12.0
 
 DISTRO = "Ubuntu"
 HOME = "/home/giang"
 MODELS_DIR = f"{HOME}/model-platform/models"
-HF = f"{HOME}/strands-decider/.venv/bin/hf"
-DECIDER_BIN = f"{HOME}/strands-decider/.venv/bin/strands-decider"
+# Runtime decider-ai (Mapika/decider-*): venv này cũng cung cấp CLI hf để tải model và python cho fine-tune decider.
+DECIDER_VENV = f"{HOME}/model-platform/runtimes/decider/.venv"
+DECIDER_PY = f"{DECIDER_VENV}/bin/python"
+HF = f"{DECIDER_VENV}/bin/hf"
 VLLM_BIN = f"{HOME}/model-platform/runtimes/vllm/.venv/bin/vllm"
 LLAMA_DIR = f"{HOME}/model-platform/runtimes/llama.cpp/current/llama-b12600"
 DIFFUSERS_PY = f"{HOME}/model-platform/runtimes/diffusers/.venv/bin/python"
@@ -49,20 +58,18 @@ def wsl_path(path: Path) -> str:
 IMAGE_SERVER = wsl_path(ROOT / "runtime" / "image_server.py")  # đường dẫn trong WSL tới máy chủ sinh ảnh
 TTS_SERVER = wsl_path(ROOT / "runtime" / "tts_server.py")  # máy chủ giọng nói VieNeu-TTS
 FINETUNE_DIR = DATA / "finetune"  # job, dữ liệu đã chia, chỉ số (phía Windows, backend đọc trực tiếp)
-# Runtime fine-tune ở repo runtime-platform (cạnh repo này); đặt RUNTIME_PLATFORM_DIR nếu để chỗ khác.
-RUNTIME_PLATFORM_DIR = Path(os.environ.get("RUNTIME_PLATFORM_DIR") or ROOT.parent / "runtime-platform")
-FINETUNE_RUN = wsl_path(RUNTIME_PLATFORM_DIR / "run.py")
+# Runtime fine-tune nằm trong repo này (runtime/finetune), chạy trong WSL qua python của venv từng kỹ thuật.
+FINETUNE_RUN = wsl_path(ROOT / "runtime" / "finetune" / "run.py")
 FINETUNE_OUT = f"{HOME}/model-platform/finetune"  # checkpoint sau fine-tune (phía WSL, đọc ghi nhanh hơn /mnt/c)
-DECIDER_PY = f"{HOME}/strands-decider/.venv/bin/python"
 VIENEU_PY = f"{HOME}/model-platform/runtimes/tts/.venv/bin/python"
-SERVER_PATTERNS = ["strands-decider serve", "vllm serve", "llama-server", "VLLM::EngineCore", "image_server.py", "tts_server.py"]
+SERVER_PATTERNS = ["decider.serve:app", "vllm serve", "llama-server", "VLLM::EngineCore", "image_server.py", "tts_server.py"]
 
-RUNTIME_NAMES = {"decider": "Strands Decider", "vllm": "vLLM", "llamacpp": "llama.cpp", "diffusers": "Diffusers (sinh ảnh)",
+RUNTIME_NAMES = {"decider": "Decider (decider-ai)", "vllm": "vLLM", "llamacpp": "llama.cpp", "diffusers": "Diffusers (sinh ảnh)",
                  "vieneu": "VieNeu-TTS (giọng nói)"}
-RUNTIME_BINS = {"decider": DECIDER_BIN, "vllm": VLLM_BIN, "llamacpp": f"{LLAMA_DIR}/llama-server", "diffusers": DIFFUSERS_PY,
-                "vieneu": VIENEU_PY}
+RUNTIME_BINS = {"decider": f"{DECIDER_VENV}/bin/uvicorn", "vllm": VLLM_BIN, "llamacpp": f"{LLAMA_DIR}/llama-server",
+                "diffusers": DIFFUSERS_PY, "vieneu": VIENEU_PY}
 DEFAULT_OPTIONS = {
-    "decider": {"max_concurrency": 1},
+    "decider": {"ctx": 8192},
     "vllm": {"ctx": 8192, "gpu_util": 0.9},
     "llamacpp": {"ctx": 8192, "parallel": 4},
     "diffusers": {},

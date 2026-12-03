@@ -42,14 +42,24 @@ export interface GpuInfo {
   fan: number | null;
 }
 
-export interface Status {
-  state: ModelState;
-  current: string | null;
+/** Một model đang chạy hoặc đang khởi động, mỗi model một cổng. */
+export interface ModelInstance {
+  id: string;
+  port: number;
+  url: string;
+  state: Exclude<ModelState, "stopped">;
   runtime: string | null;
   mode: string | null;
+  /** false: bật từ ngoài nền tảng. */
   managed: boolean;
   uptime: number | null;
   load_seconds: number | null;
+}
+
+export interface Status {
+  /** Tổng hợp: running nếu có model chạy, starting nếu chỉ có model đang khởi động. */
+  state: ModelState;
+  instances: ModelInstance[];
   gpu: GpuInfo | null;
   wsl: boolean;
   model_url: string;
@@ -104,6 +114,9 @@ export interface Choice {
   id: string;
   name: string;
   note?: string;
+  /** Repo Hugging Face cần tải cho lựa chọn này (runtime có thể dùng bản khác của model). */
+  repo?: string;
+  label?: string;
 }
 
 export interface GgufFile {

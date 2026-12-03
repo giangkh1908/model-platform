@@ -1,8 +1,8 @@
-"""Fine-tune Strands Decider với một bộ quyết định: system + các intent + các gate (prompt ở prompts.py).
+"""Fine-tune model ra quyết định (decider-ai, Mapika/decider-*) với một bộ quyết định: system + các intent + các gate (prompt ở prompts.py).
 
 Mỗi câu của người dùng có thể mang nhãn intent (một trong các intent của bộ) và nhãn gate (gate nào dính). Runtime
-(repo runtime-platform, techniques/decider.py) ghép: state = system + policy các intent + policy các gate + câu người dùng; câu hỏi
-intent là `choice`, mỗi gate một câu `noul`; mỗi câu người dùng thành một mẫu intent + một mẫu cho mỗi gate.
+(runtime/finetune/finetune_runtime/techniques/decider.py) ghép: state = system + policy các intent + policy các gate + câu người dùng;
+câu hỏi intent là `choice`, mỗi gate một câu `noul`; mỗi câu người dùng thành một mẫu intent + một mẫu cho mỗi gate.
 """
 
 from __future__ import annotations
@@ -11,7 +11,7 @@ from ..config import DECIDER_PY
 from .base import Field, FinetuneTask, Param
 from .data import norm_text
 
-MAX_INTENTS = 255  # giới hạn số lựa chọn của câu hỏi choice trong strands-decider
+MAX_INTENTS = 255  # giới hạn số lựa chọn của câu hỏi choice trong decider-ai
 MAX_GATES = 32
 
 
@@ -30,7 +30,7 @@ def spec_keys(spec: dict) -> tuple[list[str], list[str]]:
 
 class DeciderTask(FinetuneTask):
     id = "decider"
-    name = "Strands Decider (intent + gate)"
+    name = "Decider (intent + gate)"
     description = ("Dạy decider một bộ quyết định: system + các intent (chọn một) + các gate (có/không). "
                    "Mỗi câu trả lời kèm độ tin cậy, dùng ngưỡng để quyết định tự động hay chuyển người.")
     runtime_python = DECIDER_PY
@@ -43,8 +43,9 @@ class DeciderTask(FinetuneTask):
         Field("history", "Lịch sử hội thoại", "Các lượt trước (chuỗi, hoặc JSON [{role, content}]).", required=False),
     )
     params = (
-        Param("head_lr_ratio", "Tỉ lệ learning rate của head", 10.0, 0.1, 100, 0.5,
-              "Head nhỏ, học nhanh hơn LoRA. Công thức gốc của decider dùng 10.", advanced=True),
+        Param("lora_r", "LoRA rank", 16, 4, 128, 4,
+              "Số chiều của LoRA. Lớn hơn học được nhiều hơn nhưng tốn VRAM hơn (Mapika dùng 64).", advanced=True),
+        Param("lora_alpha", "LoRA alpha", 32, 1, 256, 1, "Thường gấp đôi rank.", advanced=True),
         Param("label_smoothing", "Label smoothing", 0.0, 0, 0.5, 0.01,
               "Giảm độ tự tin thái quá; thử 0.05 nếu ECE cao.", advanced=True),
         Param("target_precision", "Precision mục tiêu", 0.9, 0.5, 1, 0.01,
@@ -53,7 +54,8 @@ class DeciderTask(FinetuneTask):
               "State (system + policy + lịch sử + câu) + câu hỏi. Dài hơn sẽ báo lỗi.", advanced=True),
         Param("eval_batch_size", "Batch size khi chấm", 16, 1, 128, 1, advanced=True),
     )
-    defaults = {"lr": 1e-4, "epochs": 2, "batch_size": 4, "grad_accum": 4}
+    # Model 4B chỉ vừa 12 GB khi batch nhỏ; giữ batch hiệu dụng 16 bằng gradient accumulation.
+    defaults = {"lr": 1e-4, "epochs": 2, "batch_size": 1, "grad_accum": 16}
     example_rows = (
         {"input": "Tôi chuyển khoản rồi mà đơn vẫn báo chưa thanh toán", "intent": "thanh_toan", "gates": ""},
         {"input": "Shipper không gọi cho tôi, tôi muốn gặp người thật", "intent": "van_chuyen", "gates": "chuyen_nguoi"},

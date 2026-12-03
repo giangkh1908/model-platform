@@ -9,7 +9,7 @@ Phát triển: python platform_server.py --reload   + trong frontend/: npm run d
 Backend: FastAPI (thư mục backend/). Giao diện: React + Vite (thư mục frontend/, bản build ở frontend/dist).
 
 Runtime hỗ trợ:
-  decider   Strands Decider (model ra quyết định)  -> strands-decider serve
+  decider   decider-ai (model ra quyết định)       -> uvicorn decider.serve:app
   vllm      model chat dạng safetensors             -> vllm serve       (API kiểu OpenAI)
   llamacpp  model chat dạng GGUF                    -> llama-server     (API kiểu OpenAI)
 Mọi model đều phục vụ ở http://127.0.0.1:8000, mỗi lúc chỉ chạy một model (GPU 12GB).

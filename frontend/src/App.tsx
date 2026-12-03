@@ -6,7 +6,7 @@ import { PRESENCE_PING_MS, STORAGE_KEYS } from "./config/app.ts";
 import { PAGES } from "./config/navigation.tsx";
 import { loadLocal, saveLocal } from "./lib/browser.ts";
 import { go, useApp, useRoute } from "./store.tsx";
-import type { ModelState } from "./types/api.ts";
+import type { ModelInstance, ModelState } from "./types/api.ts";
 
 type Theme = "auto" | "light" | "dark";
 
@@ -47,6 +47,12 @@ function usePresence() {
   }, []);
 }
 
+function instancesLabel(instances: ModelInstance[]): string {
+  if (instances.length === 0) return "";
+  if (instances.length === 1) return instances[0].id;
+  return `${instances.length} model`;
+}
+
 function StatusPill() {
   const { status, offline } = useApp();
   if (offline) {
@@ -58,11 +64,12 @@ function StatusPill() {
   }
   if (!status) return <div className="pill">Đang kiểm tra…</div>;
   const gpu = status.gpu;
+  const label = instancesLabel(status.instances);
   return (
     <button type="button" className="pill" onClick={() => go("dashboard")} title="Xem tổng quan">
       <StatusDot state={status.state} />
       <span>{STATE_LABEL[status.state]}</span>
-      {status.current && <b className="pill-model">{status.current}</b>}
+      {label && <b className="pill-model">{label}</b>}
       {gpu && gpu.mem_used != null && gpu.mem_total != null && (
         <span className="muted num">
           · VRAM {(gpu.mem_used / 1024).toFixed(1)}/{(gpu.mem_total / 1024).toFixed(0)} GB

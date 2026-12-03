@@ -19,11 +19,11 @@ from ..config import (
     PANEL_PORT,
     RUNTIME_NAMES,
 )
-from ..core import LOG, health, hf_token
+from ..core import LOG, hf_token
 from ..monitor import MON
 from ..presence import PRESENCE
-from ..registry import REG, mode_of
-from ..runner import OPTION_LIMITS, SERVER, running_model, runtimes_info
+from ..registry import REG
+from ..runner import OPTION_LIMITS, SERVER, runtimes_info
 
 router = APIRouter()
 
@@ -33,22 +33,17 @@ router = APIRouter()
 
 @router.get("/api/status")
 def get_status():
-    h = health()
-    alive = SERVER.alive()
-    state = "running" if h is not None else ("starting" if alive else "stopped")
-    if state == "running" and SERVER.started_at and SERVER.ready_at is None:
-        SERVER.ready_at = time.time()
-        LOG.add(f"=== {SERVER.current} đã sẵn sàng sau {SERVER.ready_at - SERVER.started_at:.0f} giây ===")
-    cur = running_model() if state != "stopped" else None
-    m = REG.get(cur) if cur else None
+    instances = SERVER.instances()
+    states = {i["state"] for i in instances}
+    if "running" in states:
+        state = "running"
+    elif "starting" in states:
+        state = "starting"
+    else:
+        state = "stopped"
     return {
         "state": state,
-        "current": cur,
-        "runtime": m["runtime"] if m else None,
-        "mode": mode_of(m) if m else None,
-        "managed": alive,
-        "uptime": (time.time() - SERVER.started_at) if (SERVER.started_at and alive) else None,
-        "load_seconds": (SERVER.ready_at - SERVER.started_at) if (SERVER.ready_at and SERVER.started_at) else None,
+        "instances": instances,
         "gpu": MON.gpu,
         "wsl": MON.wsl,
         "model_url": MODEL_URL,

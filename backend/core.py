@@ -6,6 +6,7 @@ import collections
 import json
 import os
 import shlex
+import socket
 import subprocess
 import threading
 import time
@@ -93,10 +94,19 @@ def http_json(url: str, data=None, timeout: float = 10, headers: dict | None = N
         return json.load(r)
 
 
-def health() -> dict | None:
+def port_in_use(port: int) -> bool:
+    """Có tiến trình đang nghe ở cổng này không (kể cả khi chưa trả lời /health)."""
+    try:
+        with socket.create_connection(("127.0.0.1", port), timeout=0.3):
+            return True
+    except OSError:
+        return False
+
+
+def health(url: str = MODEL_URL) -> dict | None:
     """Server model đã sẵn sàng chưa (llama.cpp trả 503 khi đang nạp)."""
     try:
-        with urllib.request.urlopen(MODEL_URL + "/health", timeout=1) as r:
+        with urllib.request.urlopen(url + "/health", timeout=1) as r:
             if r.status != 200:
                 return None
             raw = r.read()

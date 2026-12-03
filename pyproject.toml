@@ -16,5 +16,6 @@ ignore = ["B905"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
-pythonpath = ["."] # để `pytest` (không qua python -m) vẫn import được backend
+# "." để `pytest` (không qua python -m) vẫn import được backend; runtime/finetune cho test của runtime fine-tune (chạy trong WSL, không pip install)
+pythonpath = [".", "runtime/finetune"]
 addopts = "-q"

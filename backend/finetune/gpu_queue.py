@@ -13,7 +13,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 
-from ..core import LOG, health, load_json
+from ..core import LOG, load_json
 from ..runner import SERVER
 from .connector import CONNECTOR
 from .store import MetaStore
@@ -116,9 +116,9 @@ class Queue:
         with self.cv:
             self.current_dir = run_dir
         r.store.update(item_id, state="running", started=time.time(), error=None)
-        if SERVER.alive() or health() is not None:
+        if SERVER.any_running():
             LOG.add(f"=== Tắt model đang chạy để nhường GPU cho {label} ===")
-            SERVER.stop()
+            SERVER.stop_all()
         LOG.add(f"=== Bắt đầu {label} ===")
         code = CONNECTOR.run(r.command, meta["task"], run_dir, r.python(meta), label)
         status = load_json(run_dir / "status.json", {})

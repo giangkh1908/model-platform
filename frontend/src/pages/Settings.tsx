@@ -4,7 +4,7 @@ import { getConfig, getRuntimes, getSettings } from "../api/system.ts";
 import { Card, Chip, CopyButton, Spinner } from "../components/ui.tsx";
 import { endpointOf } from "../config/runtime.ts";
 import { useApp } from "../store.tsx";
-import type { PlatformConfig, RuntimeInfo, Settings as SettingsInfo, Status } from "../types/api.ts";
+import type { ModelInstance, PlatformConfig, RuntimeInfo, Settings as SettingsInfo } from "../types/api.ts";
 
 function TokenCard() {
   const [info, setInfo] = useState<SettingsInfo | null>(null);
@@ -86,8 +86,8 @@ function exampleBody(runtime: string | null, mode: string | null, modelId: strin
   return { model: modelId, messages: [{ role: "user", content: "Xin chào" }], max_tokens: 256 };
 }
 
-function curlExample(status: Status): string {
-  const { model_url: baseUrl, runtime, mode, current: modelId } = status;
+function curlExample(instance: ModelInstance): string {
+  const { url: baseUrl, runtime, mode, id: modelId } = instance;
   const url = baseUrl + endpointOf(runtime, mode);
   const body = JSON.stringify(exampleBody(runtime, mode, modelId));
   return `curl ${url} -H "content-type: application/json" -d '${body}'`;
@@ -95,21 +95,24 @@ function curlExample(status: Status): string {
 
 function ApiCard() {
   const { status } = useApp();
-  const example = status?.state === "running" ? curlExample(status) : null;
+  const running = status?.instances.filter((i) => i.state === "running") ?? [];
+  const examples = running.map((i) => ({ id: i.id, text: curlExample(i) }));
   return (
     <Card title="Gọi model từ chương trình khác" className="span2">
       <p className="muted small">
-        Model đang chạy phục vụ ở {status?.model_url ?? "http://127.0.0.1:8000"}. vLLM và llama.cpp dùng API kiểu OpenAI, nên các thư viện
-        OpenAI chỉ cần đổi <code>base_url</code> thành <code>{(status?.model_url ?? "") + "/v1"}</code>.
+        Mỗi model đang chạy phục vụ ở một cổng riêng. vLLM và llama.cpp dùng API kiểu
+        OpenAI, nên các thư viện OpenAI chỉ cần đổi <code>base_url</code> thành địa chỉ của model cộng thêm <code>/v1</code>.
       </p>
-      {example ? (
-        <div className="code-block">
-          <pre className="code">{example}</pre>
-          <CopyButton text={example} />
+      {examples.map((example) => (
+        <div key={example.id}>
+          <div className="muted small">{example.id}</div>
+          <div className="code-block">
+            <pre className="code">{example.text}</pre>
+            <CopyButton text={example.text} />
+          </div>
         </div>
-      ) : (
-        <div className="muted">Bật một model để xem lệnh mẫu.</div>
-      )}
+      ))}
+      {examples.length === 0 && <div className="muted">Bật một model để xem lệnh mẫu.</div>}
     </Card>
   );
 }
@@ -124,7 +127,7 @@ function ConfigCard() {
   if (!config) return null;
   const rows = [
     ["Bảng điều khiển", config.panel],
-    ["Địa chỉ model", config.model_url],
+    ["Địa chỉ model (cổng đầu tiên)", config.model_url],
     ["WSL distro", config.distro],
     ["Thư mục model", config.models_dir],
     ["VRAM", `${config.vram_gb} GB`],

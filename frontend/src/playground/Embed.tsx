@@ -3,6 +3,7 @@ import { embed } from "../api/playground.ts";
 import { Field, Spinner } from "../components/ui.tsx";
 import { errorText, splitLines } from "../lib/format.ts";
 import type { EmbedResponse } from "../types/api.ts";
+import type { PanelProps } from "../pages/Playground.tsx";
 
 const SAMPLE = `Tôi muốn mua laptop chơi game
 Gợi ý máy tính xách tay để chơi game
@@ -19,7 +20,7 @@ function shorten(text: string, length = 40): string {
   return text.length > length ? text.slice(0, length) + "…" : text;
 }
 
-export default function Embed() {
+export default function Embed({ modelId }: PanelProps) {
   const [text, setText] = useState(SAMPLE);
   const [result, setResult] = useState<(EmbedResponse & { lines: string[] }) | null>(null);
   const [loading, setLoading] = useState(false);
@@ -31,7 +32,7 @@ export default function Embed() {
     setLoading(true);
     setError("");
     try {
-      const response = await embed(lines);
+      const response = await embed(modelId, lines);
       setResult({ lines, ...response });
     } catch (e) {
       setError(errorText(e));

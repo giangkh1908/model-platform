@@ -4,6 +4,7 @@ import { generateImage } from "../api/playground.ts";
 import { Field, Spinner } from "../components/ui.tsx";
 import { errorText } from "../lib/format.ts";
 import type { ImageResponse } from "../types/api.ts";
+import type { PanelProps } from "../pages/Playground.tsx";
 
 const SIZES = ["512x512", "768x768", "1024x1024", "1024x768", "768x1024"];
 const SAMPLE = "a cozy cafe in Hanoi at sunset, watercolor style";
@@ -28,7 +29,7 @@ function ResultImage({ base64, ms }: { base64: string; ms: number }) {
   );
 }
 
-export default function ImageGen() {
+export default function ImageGen({ modelId }: PanelProps) {
   const [prompt, setPrompt] = useState(SAMPLE);
   const [size, setSize] = useState("1024x1024");
   const [steps, setSteps] = useState("");
@@ -42,7 +43,7 @@ export default function ImageGen() {
     setLoading(true);
     setError("");
     try {
-      setResult(await generateImage({ prompt: prompt.trim(), size, steps: optionalInt(steps), seed: optionalInt(seed) }));
+      setResult(await generateImage({ model: modelId, prompt: prompt.trim(), size, steps: optionalInt(steps), seed: optionalInt(seed) }));
     } catch (e) {
       setError(errorText(e));
     }

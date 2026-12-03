@@ -61,6 +61,7 @@ POST /api/inspect
 POST /api/models
 POST /api/models/{mid}/retry
 POST /api/models/{mid}/start
+POST /api/models/{mid}/stop
 POST /api/presence
 POST /api/presence/leave
 POST /api/rerank

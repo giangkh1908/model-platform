@@ -2,12 +2,13 @@ import { useState } from "react";
 import { rerank } from "../api/playground.ts";
 import { Field, ScoreBars, Spinner } from "../components/ui.tsx";
 import { errorText, splitLines } from "../lib/format.ts";
+import type { PanelProps } from "../pages/Playground.tsx";
 
 const SAMPLE_DOCS = `Vệ sinh quạt và thay keo tản nhiệt giúp card đồ họa mát hơn.
 Giới hạn điện năng GPU bằng MSI Afterburner làm giảm nhiệt.
 Công thức nấu phở bò truyền thống.`;
 
-export default function Rerank() {
+export default function Rerank({ modelId }: PanelProps) {
   const [query, setQuery] = useState("Cách giảm nhiệt độ GPU");
   const [docsText, setDocsText] = useState(SAMPLE_DOCS);
   const [result, setResult] = useState<{ ms: number; ranked: [string, number][] } | null>(null);
@@ -20,7 +21,7 @@ export default function Rerank() {
     setLoading(true);
     setError("");
     try {
-      const response = await rerank(query, documents);
+      const response = await rerank(modelId, query, documents);
       const ranked = (response.results ?? [])
         .slice()
         .sort((a, b) => b.relevance_score - a.relevance_score)

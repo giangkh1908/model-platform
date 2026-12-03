@@ -5,6 +5,7 @@ import { Field, ScoreBars, Spinner } from "../components/ui.tsx";
 import { loadLocal, saveLocal } from "../lib/browser.ts";
 import { errorText, percent } from "../lib/format.ts";
 import type { DecideAnswer, DecideResponse } from "../types/api.ts";
+import type { PanelProps } from "../pages/Playground.tsx";
 
 type QuestionType = "noul" | "choice" | "score";
 
@@ -139,7 +140,7 @@ function QuestionRow({ question, onChange, onRemove }: QuestionRowProps) {
   );
 }
 
-export default function Decide() {
+export default function Decide({ modelId }: PanelProps) {
   const [state, setState] = useState(() => loadLocal("decide:state", PRESETS[0].state));
   const [questions, setQuestions] = useState<DraftQuestion[]>(() => loadLocal("decide:questions", PRESETS[0].questions));
   const [result, setResult] = useState<{ response: DecideResponse; labels: Record<string, string> } | null>(null);
@@ -171,7 +172,7 @@ export default function Decide() {
     setLoading(true);
     setError("");
     try {
-      const response = await askDecider(state, payload);
+      const response = await askDecider(modelId, state, payload);
       setResult({ response, labels });
     } catch (e) {
       setError(errorText(e));

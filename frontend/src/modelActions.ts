@@ -2,10 +2,14 @@
 import * as modelsApi from "./api/models.ts";
 import type { ModelOptions } from "./api/models.ts";
 import { useApp } from "./store.tsx";
-import type { ModelEntry, Status } from "./types/api.ts";
+import type { ModelEntry, ModelInstance, Status } from "./types/api.ts";
+
+export function instanceOf(status: Status | null, model: ModelEntry): ModelInstance | undefined {
+  return status?.instances.find((i) => i.id === model.id);
+}
 
 export function isActive(status: Status | null, model: ModelEntry): boolean {
-  return status?.current === model.id && status?.state !== "stopped";
+  return instanceOf(status, model) !== undefined;
 }
 
 export function useModelActions() {
@@ -15,8 +19,12 @@ export function useModelActions() {
     return run(() => modelsApi.startModel(model.id, options, mode), `Đang bật ${model.id}…`);
   }
 
-  function stop() {
-    return run(() => modelsApi.stopModel(), "Đang tắt model…");
+  function stop(id: string) {
+    return run(() => modelsApi.stopModel(id), `Đang tắt ${id}…`);
+  }
+
+  function stopAll() {
+    return run(() => modelsApi.stopAll(), "Đang tắt mọi model…");
   }
 
   function save(model: ModelEntry, options: ModelOptions, mode: string | null = null) {
@@ -45,7 +53,7 @@ export function useModelActions() {
   async function shutdownWsl() {
     const ok = await confirm({
       title: "Tắt hẳn WSL?",
-      message: "Tắt model đang chạy và toàn bộ WSL, trả RAM cho Windows.",
+      message: "Tắt mọi model đang chạy và toàn bộ WSL, trả RAM cho Windows.",
       confirmLabel: "Tắt WSL",
       danger: true,
     });
@@ -53,5 +61,5 @@ export function useModelActions() {
     return run(() => modelsApi.shutdownWsl(), "Đang tắt WSL…");
   }
 
-  return { start, stop, save, retry, remove, shutdownWsl, status };
+  return { start, stop, stopAll, save, retry, remove, shutdownWsl, status };
 }

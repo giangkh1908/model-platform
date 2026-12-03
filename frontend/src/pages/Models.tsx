@@ -5,9 +5,9 @@ import type { ModelOptions } from "../api/models.ts";
 import { Bar, Card, Chip, CopyButton, Empty, Field, Segmented, Spinner } from "../components/ui.tsx";
 import { OPTION_FIELDS, fitOf, modeChoicesOf, modeName, modeOf, runtimeName } from "../config/runtime.ts";
 import { compact, duration, gb, percent, speed } from "../lib/format.ts";
-import { isActive, useModelActions } from "../modelActions.ts";
+import { instanceOf, useModelActions } from "../modelActions.ts";
 import { useApp } from "../store.tsx";
-import type { HubResult, InspectResult, ModelEntry, ModelState } from "../types/api.ts";
+import type { HubResult, InspectResult, ModelEntry, ModelInstance } from "../types/api.ts";
 
 const HF_URL = "https://huggingface.co/";
 
@@ -21,16 +21,17 @@ const SEARCH_KINDS = [
 
 // ------------------------------------------------------------ thêm model
 
-function InspectPanel({ info, onDone }: { info: InspectResult; onDone: () => void }) {
+function InspectPanel({ info, onDone, onSwitch }: { info: InspectResult; onDone: () => void; onSwitch: (repo: string) => void }) {
   const { run } = useApp();
   const ggufFiles = info.gguf_files ?? [];
   const runtimes = info.runtimes ?? [{ id: info.runtime, name: info.runtime_name, note: "" }];
   const modes = info.modes ?? [];
   const [file, setFile] = useState(ggufFiles.find((f) => f.recommended)?.name ?? "");
-  const [runtime, setRuntime] = useState(info.runtime);
+  const [runtimeIndex, setRuntimeIndex] = useState(() => Math.max(0, runtimes.findIndex((r) => r.id === info.runtime)));
   const [mode, setMode] = useState(info.mode);
   const [sending, setSending] = useState(false);
 
+  const runtime = runtimes[runtimeIndex].id;
   const selected = ggufFiles.find((f) => f.name === file);
   const isDecider = info.runtime === "decider";
   let weights = info.weights;
@@ -41,6 +42,16 @@ function InspectPanel({ info, onDone }: { info: InspectResult; onDone: () => voi
   let blockReason = "";
   if (fitLevel === "too_big" && runtime !== "llamacpp") blockReason = "Model quá lớn cho GPU này với runtime đã chọn.";
   if (runtime === "vllm" && selected && selected.parts > 1) blockReason = "vLLM không chạy được GGUF chia nhiều file.";
+
+  /** Lựa chọn dùng bản khác của model (repo khác): xem lại repo đó, như khi dán link của nó. */
+  function chooseRuntime(index: number) {
+    const repo = runtimes[index].repo;
+    if (repo && repo !== info.repo) {
+      onSwitch(repo);
+      return;
+    }
+    setRuntimeIndex(index);
+  }
 
   async function download() {
     setSending(true);
@@ -96,10 +107,10 @@ function InspectPanel({ info, onDone }: { info: InspectResult; onDone: () => voi
 
       <div className="form-grid">
         <Field label={runtimes.length > 1 ? `Runtime (${runtimes.length} lựa chọn)` : "Runtime"}>
-          <select value={runtime} onChange={(e) => setRuntime(e.target.value)} disabled={runtimes.length < 2}>
-            {runtimes.map((r) => (
-              <option key={r.id} value={r.id}>
-                {r.name}
+          <select value={runtimeIndex} onChange={(e) => chooseRuntime(Number(e.target.value))} disabled={runtimes.length < 2}>
+            {runtimes.map((r, index) => (
+              <option key={`${r.id}:${r.repo ?? ""}`} value={index}>
+                {r.label ?? r.name}
               </option>
             ))}
           </select>
@@ -115,7 +126,7 @@ function InspectPanel({ info, onDone }: { info: InspectResult; onDone: () => voi
           </select>
         </Field>
       </div>
-      <div className="muted small">{runtimes.find((r) => r.id === runtime)?.note}</div>
+      <div className="muted small">{runtimes[runtimeIndex].note}</div>
 
       {info.warnings.length > 0 && (
         <ul className="warnings">
@@ -265,18 +276,23 @@ function AddModel() {
         </>
       )}
       {error && <div className="error-text">{error}</div>}
-      {info && <InspectPanel key={info.repo} info={info} onDone={reset} />}
+      {loading && !info && (
+        <div className="muted small">
+          <Spinner /> Đang kiểm tra…
+        </div>
+      )}
+      {info && <InspectPanel key={info.repo} info={info} onDone={reset} onSwitch={inspect} />}
     </Card>
   );
 }
 
 // ------------------------------------------------------------ danh sách model
 
-function statusChip(model: ModelEntry, active: boolean, state: ModelState) {
+function statusChip(model: ModelEntry, instance: ModelInstance | undefined) {
   if (model.status === "downloading") return <Chip kind="tight">Đang tải {percent(model.progress ?? 0, 0)}</Chip>;
   if (model.status === "error") return <Chip kind="bad">Lỗi</Chip>;
-  if (!active) return null;
-  return <Chip kind="ok">{state === "running" ? "Đang chạy" : "Đang khởi động"}</Chip>;
+  if (!instance) return null;
+  return <Chip kind="ok">{instance.state === "running" ? `Đang chạy · cổng ${instance.port}` : "Đang khởi động"}</Chip>;
 }
 
 function downloadEta(model: ModelEntry): string {
@@ -368,10 +384,11 @@ function OptionsEditor({ model, active }: { model: ModelEntry; active: boolean }
   );
 }
 
-function ModelCard({ model, state }: { model: ModelEntry; state: ModelState }) {
+function ModelCard({ model }: { model: ModelEntry }) {
   const { status, busy } = useApp();
   const { stop, retry, remove } = useModelActions();
-  const active = isActive(status, model);
+  const instance = instanceOf(status, model);
+  const active = instance !== undefined;
   const downloading = model.status === "downloading";
 
   return (
@@ -382,7 +399,7 @@ function ModelCard({ model, state }: { model: ModelEntry; state: ModelState }) {
             <span>{model.id}</span>
             <Chip>{runtimeName(model.runtime)}</Chip>
             <Chip>{modeName(modeOf(model))}</Chip>
-            {statusChip(model, active, state)}
+            {statusChip(model, instance)}
           </div>
           <div className="muted small break">
             <a href={HF_URL + model.repo} target="_blank" rel="noreferrer">
@@ -395,7 +412,7 @@ function ModelCard({ model, state }: { model: ModelEntry; state: ModelState }) {
         <div className="row">
           <CopyButton text={model.path} label="" />
           {active && (
-            <button type="button" className="btn sm" onClick={stop} disabled={busy}>
+            <button type="button" className="btn sm" onClick={() => stop(model.id)} disabled={busy}>
               <Square size={14} /> Tắt
             </button>
           )}
@@ -434,7 +451,7 @@ const FILTERS: { id: Filter; label: string }[] = [
   { id: "error", label: "Lỗi" },
 ];
 
-function ModelList({ models, state }: { models: ModelEntry[]; state: ModelState }) {
+function ModelList({ models }: { models: ModelEntry[] }) {
   const [text, setText] = useState("");
   const [filter, setFilter] = useState<Filter>("all");
 
@@ -463,7 +480,7 @@ function ModelList({ models, state }: { models: ModelEntry[]; state: ModelState 
       )}
       <div className="models">
         {visible.map((m) => (
-          <ModelCard key={m.id} model={m} state={state} />
+          <ModelCard key={m.id} model={m} />
         ))}
       </div>
     </Card>
@@ -479,7 +496,7 @@ export default function Models() {
   return (
     <div className="grid">
       <AddModel />
-      <ModelList models={status.models} state={status.state} />
+      <ModelList models={status.models} />
     </div>
   );
 }

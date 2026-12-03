@@ -5,16 +5,15 @@
 Web chạy trên máy để tải, bật/tắt, thử, fine-tune và eval các model AI chạy trong WSL (GPU RTX 3060 12 GB).
 
 - Bảng điều khiển: http://127.0.0.1:8100 (bản dev: http://127.0.0.1:5173)
-- Model đang chạy phục vụ ở http://127.0.0.1:8000 (mỗi lúc chỉ chạy một model)
+- Model đang chạy phục vụ ở http://127.0.0.1:8000–8009 (mỗi model một cổng, chạy được nhiều model cùng lúc nếu đủ VRAM)
 
 ## Vai trò trong hệ thống
 
-Đây là một trong ba repo:
+Hệ thống gồm hai repo (repo này và `serving-platform`):
 
 | Repo | Vai trò |
 | --- | --- |
-| **model-platform** (repo này) | "Phòng thí nghiệm": dataset, prompt, build, bấm train, thử model, eval |
-| [`runtime-platform`](https://github.com/giangkh1908/runtime-platform) | Thuật toán fine-tune. Platform gọi sang qua [runtime protocol](docs/runtime-protocol.md). Clone vào thư mục cạnh repo này |
+| **model-platform** (repo này) | "Phòng thí nghiệm": dataset, prompt, build, bấm train, thử model, eval. Thuật toán fine-tune nằm ở `runtime/finetune/` (chạy trong WSL, nói chuyện với backend qua [runtime protocol](docs/runtime-protocol.md)) |
 | `serving-platform` | Phục vụ người dùng thật: endpoint chuẩn, RAG, semantic search, Langfuse |
 
 Repo này không phục vụ người dùng cuối và không có phần giám sát (Langfuse…), những việc đó thuộc `serving-platform`.
@@ -102,7 +101,35 @@ Các mục trên thanh bên, đi theo thứ tự:
 - Dữ liệu: `data/finetune/{prompts,datasets,builds,jobs,evals}/<id>/`. Checkpoint: `~/model-platform/finetune/<id>` trong WSL.
 - Platform gọi runtime theo [runtime protocol](docs/runtime-protocol.md), qua interface `RuntimeConnector` (`backend/finetune/connector.py`).
 
-Thêm loại fine-tune mới (vd. chat SFT): lớp con của `FinetuneTask` (`backend/finetune/`, đăng ký trong `tasks.py`), lớp con của `Technique` (repo runtime-platform, `runtime_platform/techniques/`, đăng ký trong `techniques/__init__.py`) và một file giao diện đăng ký trong `frontend/src/finetune/tasks.ts`. Phần chung không cần sửa.
+Thêm loại fine-tune mới (vd. chat SFT): lớp con của `FinetuneTask` (`backend/finetune/`, đăng ký trong `tasks.py`), lớp con của `Technique` (`runtime/finetune/finetune_runtime/techniques/`, đăng ký trong `techniques/__init__.py`; xem mục Runtime fine-tune) và một file giao diện đăng ký trong `frontend/src/finetune/tasks.ts`. Phần chung không cần sửa.
+
+## Runtime fine-tune (`runtime/finetune/`)
+
+Thuật toán train và chấm golden chạy trong WSL, dùng GPU, là một lệnh do backend gọi: `python run.py train|eval <task> <run_dir>`. Hai phía không import code của nhau, chỉ trao đổi qua file trong thư mục chạy theo [runtime protocol](docs/runtime-protocol.md) (đổi ý nghĩa một trường thì tăng `PROTOCOL_VERSION` ở cả `finetune_runtime/protocol.py` và `backend/finetune/connector.py`, cùng bản doc).
+
+```
+runtime/finetune/
+  run.py                  điểm vào; --list in id các kỹ thuật (mỗi dòng một id)
+  finetune_runtime/
+    protocol.py files.py  phiên bản protocol, đọc/ghi file của thư mục chạy
+    technique.py          interface Technique
+    runner.py             vòng train chung và vòng chấm golden chung
+    cli.py                đọc dòng lệnh, chọn kỹ thuật, ghi lỗi vào status.json (mã 1; sai cú pháp mã 2)
+    classify_metrics.py   chỉ số phân loại (acc, macro_f1, ece, ngưỡng...)
+    techniques/           mỗi kỹ thuật một file (decider.py), đăng ký trong __init__.py
+```
+
+- Phần chung chỉ dùng thư viện chuẩn; import nặng (torch, thư viện kỹ thuật) đặt trong hàm để `--list` và test chạy được trên máy không có GPU. Tương thích Python 3.10.
+- Không cần `pip install`: `run.py` import `finetune_runtime` từ chính thư mục của nó. WSL thấy file ở `/mnt/c/.../model-platform/runtime/finetune/run.py`.
+- Mỗi kỹ thuật chạy bằng python của một venv có thư viện của nó (ngoài repo); backend chọn qua `FinetuneTask.runtime_python`. Decider dùng `DECIDER_VENV` trong `backend/config.py`. Kỹ thuật cần thư viện khác thì tạo venv riêng (`python3 -m venv ~/model-platform/runtimes/<id>/.venv`) rồi khai báo python đó làm `runtime_python`.
+- Chạy thử trong WSL:
+  ```
+  wsl -d Ubuntu -- <venv>/bin/python /mnt/c/Users/KimHo/coding/model-platform/runtime/finetune/run.py --list
+  wsl -d Ubuntu -- <venv>/bin/python -c "import torch; print(torch.cuda.is_available())"
+  ```
+- Thêm kỹ thuật mới: lớp con của `Technique` (mẫu: `techniques/decider.py`) với `id` trùng `task` bên backend, rồi thêm một dòng vào `TECHNIQUES` trong `techniques/__init__.py`. Hàm bắt buộc: `load`, `enable_gradient_checkpointing`, `param_groups`, `loss`, `evaluate` (có khoá `"loss"`), `save`, `golden`; tuỳ chọn: `expand`, `finalize`. `snapshot()`/`restore()` có sẵn.
+- Checkpoint ghi vào `~/model-platform/finetune/<id>` trên ổ WSL (`output_dir` do backend đặt); chỉ file job nằm trên `/mnt/c`.
+- Test của runtime là `tests/test_runtime_*.py` (`pythonpath` của pytest có `runtime/finetune`). Test vòng train cần torch, tự bỏ qua nếu thiếu; CI cài torch bản CPU nên vẫn chạy.
 
 ## MLflow: theo dõi train và model registry
 
@@ -196,10 +223,10 @@ backend/                FastAPI
   model_registry.py     interface ModelRegistry (MLflow)
 frontend/               React + Vite + TypeScript: src/api (gọi backend), src/types (kiểu dữ liệu API), src/config,
                         src/lib, src/components, src/pages, src/finetune, src/playground
-runtime/                chạy trong WSL: image_server.py, tts_server.py (fine-tune ở repo runtime-platform)
+runtime/                chạy trong WSL: image_server.py, tts_server.py; finetune/ là runtime fine-tune (run.py + finetune_runtime/)
 infra/mlflow/           Dockerfile của MLflow server (docker-compose.yml ở gốc)
 tests/                  pytest
-docs/                   runtime-protocol.md (trỏ sang bản gốc ở runtime-platform)
+docs/                   runtime-protocol.md (hợp đồng backend <-> runtime fine-tune)
 examples/               script thử Strands Decider
 data/                   dữ liệu chạy, riêng từng máy, không commit
 ```

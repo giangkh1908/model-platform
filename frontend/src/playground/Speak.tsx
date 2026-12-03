@@ -5,6 +5,7 @@ import { Field, Spinner } from "../components/ui.tsx";
 import { encodeWav } from "../lib/browser.ts";
 import { errorText } from "../lib/format.ts";
 import type { Voice } from "../types/api.ts";
+import type { PanelProps } from "../pages/Playground.tsx";
 
 /** Giọng mẫu để clone. */
 interface Clip {
@@ -37,7 +38,7 @@ async function blobToWav(blob: Blob): Promise<Blob> {
   return encodeWav(decoded.getChannelData(0), decoded.sampleRate);
 }
 
-export default function Speak() {
+export default function Speak({ modelId }: PanelProps) {
   const [voices, setVoices] = useState<Voice[]>([]);
   const [voice, setVoice] = useState("");
   const [clip, setClip] = useState<Clip | null>(null);
@@ -54,13 +55,13 @@ export default function Speak() {
   const autoStop = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
 
   useEffect(() => {
-    ttsVoices()
+    ttsVoices(modelId)
       .then((list) => {
         setVoices(list);
         if (list.length) setVoice(list[0].id);
       })
       .catch(() => setVoices([]));
-  }, []);
+  }, [modelId]);
 
   useEffect(() => {
     if (!clip) {
@@ -135,7 +136,7 @@ export default function Speak() {
     setLoading(true);
     setError("");
     try {
-      const body: Record<string, string> = { input: text.trim() };
+      const body: Record<string, string> = { model: modelId, input: text.trim() };
       if (clip) body.ref_audio = await readAsBase64(clip.blob);
       else body.voice = voice;
       const response = await speakApi(body);

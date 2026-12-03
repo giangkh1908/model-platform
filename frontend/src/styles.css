@@ -281,6 +281,12 @@ textarea.code-input { font: 12px/1.5 Consolas, monospace; white-space: pre; }
 pre.code { background: var(--code-bg); color: var(--code-text); border-radius: 8px; padding: 12px; overflow: auto; font: 12px/1.5 Consolas, monospace; white-space: pre-wrap; word-break: break-all; margin: 8px 0 0; }
 
 .chat { display: grid; gap: 12px; }
+.chat-shell { display: grid; grid-template-columns: 220px minmax(0, 1fr); gap: 16px; align-items: start; }
+.chat-sessions { display: grid; gap: 8px; align-content: start; max-height: calc(100vh - 260px); overflow-y: auto; }
+.chat-sessions .list { gap: 6px; }
+.chat-sessions .list-row { padding: 8px 10px; gap: 2px; }
+.chat-session-title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+@media (max-width: 860px) { .chat-shell { grid-template-columns: 1fr; } .chat-sessions { max-height: 200px; } }
 .chat-settings { display: grid; gap: 10px; padding: 12px; border: 1px solid var(--border); border-radius: 10px; background: var(--surface-2); justify-items: start; }
 .chat-settings > * { width: 100%; }
 .chat-settings > .btn { width: auto; }

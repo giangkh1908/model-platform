@@ -37,7 +37,11 @@ export function removeModel(id: string): Promise<Message> {
   return request(`/api/models/${seg(id)}`, { method: "DELETE" });
 }
 
-export function stopModel(): Promise<Message> {
+export function stopModel(id: string): Promise<Message> {
+  return request(`/api/models/${seg(id)}/stop`, { body: {} });
+}
+
+export function stopAll(): Promise<Message> {
   return request("/api/stop", { body: {} });
 }
 

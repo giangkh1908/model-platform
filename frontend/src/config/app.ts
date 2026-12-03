@@ -8,7 +8,7 @@ export const PROMPT_POLL_MS = 5000; // trang Prompt: thấy ngay thay đổi t�
 
 export const PROMPT_LABELS = ["dev", "prod"] as const;
 
-/** Khoá localStorage để một trang mở sẵn một mục ở trang khác. */
+/** Khoá localStorage (gồm cả khoá để một trang mở sẵn một mục ở trang khác). */
 export const STORAGE_KEYS = {
   theme: "theme",
   /** Trang Build ghi build để trang Finetune mở form job mới với build đó. */
@@ -17,4 +17,11 @@ export const STORAGE_KEYS = {
   selectedJob: "finetune.job",
   /** Trang job ghi adapter để trang Eval chọn sẵn ("Eval model này"). */
   evalPreselect: "eval.preselect",
+  /** Các phiên chat của trang Thử model. */
+  chatSessions: "chat.sessions",
+  /** Phiên chat đang mở. */
+  chatActive: "chat.active",
+  chatParams: "chat:params",
+  /** Model đích gần nhất ở trang Thử model. */
+  playgroundModel: "playground.model",
 } as const;

@@ -70,7 +70,7 @@ def list_models():
 @router.patch("/api/models/{mid}")
 def patch_model(mid: str, body: ModelPatch):
     m = update_model(mid, body.options, body.mode)
-    note = " Đang chạy: tắt rồi bật lại để áp dụng." if SERVER.current == mid else ""
+    note = " Đang chạy: tắt rồi bật lại để áp dụng." if any(i["id"] == mid for i in SERVER.instances()) else ""
     return {"message": f"Đã lưu tuỳ chọn cho {mid}.{note}", "model": {k: v for k, v in m.items() if not k.startswith("_")}}
 
 
@@ -87,6 +87,11 @@ def retry_model(mid: str):
     return {"message": f"Đang tải lại {m['id']}…"}
 
 
+@router.post("/api/models/{mid}/stop")
+def stop_one_model(mid: str):
+    return {"message": SERVER.stop(mid)}
+
+
 @router.delete("/api/models/{mid}")
 def remove_model(mid: str):
     return {"message": delete_model(mid, SERVER.stop)}
@@ -94,12 +99,12 @@ def remove_model(mid: str):
 
 @router.post("/api/stop")
 def stop_model():
-    return {"message": SERVER.stop()}
+    return {"message": SERVER.stop_all()}
 
 
 @router.post("/api/wsl/shutdown")
 def wsl_shutdown():
-    SERVER.stop()
+    SERVER.stop_all()
     run(["wsl.exe", "--shutdown"], 30)
     MON.refresh_wsl()
     LOG.add("=== Đã tắt toàn bộ WSL ===")

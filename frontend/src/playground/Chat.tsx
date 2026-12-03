@@ -1,11 +1,23 @@
 import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
-import { Brain, RotateCcw, Send, Settings2, Square, Trash2 } from "lucide-react";
+import { Brain, Plus, RotateCcw, Send, Settings2, Square, Trash2 } from "lucide-react";
 import { chatStream } from "../api/playground.ts";
 import { CopyButton, Field, Segmented, Spinner } from "../components/ui.tsx";
+import { STORAGE_KEYS } from "../config/app.ts";
 import { loadLocal, saveLocal } from "../lib/browser.ts";
+import { formatTime } from "../lib/format.ts";
 import type { PanelProps } from "../pages/Playground.tsx";
+import {
+  loadSessions,
+  newSession,
+  saveSessions,
+  sessionTitle,
+  sortSessions,
+  type ChatMessage,
+  type ChatSession,
+  type ChatStats,
+} from "./sessions.ts";
 
 type ThinkingMode = "auto" | "on" | "off";
 
@@ -17,29 +29,15 @@ interface ChatParams {
   thinking: ThinkingMode;
 }
 
-interface ChatStats {
-  ms: number;
-  ttft: number | null;
-  tokens: number;
-  tps: number | null;
-  stopped: boolean;
-}
-
-interface ChatMessage {
-  role: "user" | "assistant" | "system";
-  content: string;
-  reasoning?: string;
-  stats?: ChatStats;
-  finish?: string;
-  error?: string;
-}
-
 /** Một sự kiện SSE kiểu OpenAI (chỉ các trường giao diện đọc). */
 interface StreamChunk {
   error?: unknown;
   usage?: { completion_tokens?: number };
   choices?: { finish_reason?: string | null; delta?: { content?: string; reasoning_content?: string; reasoning?: string } }[];
 }
+
+// Hằng số để mảng rỗng giữ nguyên tham chiếu giữa các lần render.
+const NO_MESSAGES: ChatMessage[] = [];
 
 const DEFAULT_PARAMS: ChatParams = { system: "", temperature: 0.7, top_p: 0.95, max_tokens: 4096, thinking: "auto" };
 
@@ -87,6 +85,12 @@ async function* readSse(response: Response): AsyncGenerator<StreamChunk> {
       }
     }
   }
+}
+
+// Token đầu tiên ra lúc firstTokenAt nên không tính vào tốc độ sinh; dưới 2 token thì không đo được.
+function decodeSpeed(tokens: number, seconds: number): number | null {
+  if (tokens < 2 || seconds <= 0) return null;
+  return Number(((tokens - 1) / seconds).toFixed(1));
 }
 
 function statsText(stats: ChatStats | undefined): string {
@@ -150,23 +154,64 @@ function Message({ message, live }: { message: ChatMessage; live: boolean }) {
   );
 }
 
+interface SessionListProps {
+  sessions: ChatSession[];
+  activeId: string | null;
+  onSelect: (id: string | null) => void;
+}
+
+function SessionList({ sessions, activeId, onSelect }: SessionListProps) {
+  return (
+    <aside className="chat-sessions">
+      <button type="button" className={`btn sm ${activeId == null ? "primary" : ""}`} onClick={() => onSelect(null)}>
+        <Plus size={14} /> Cuộc trò chuyện mới
+      </button>
+      <div className="list">
+        {sortSessions(sessions).map((session) => (
+          <button
+            key={session.id}
+            type="button"
+            className={`list-row column clickable ${session.id === activeId ? "active" : ""}`}
+            onClick={() => onSelect(session.id)}
+            title={sessionTitle(session)}
+          >
+            <span className="small strong chat-session-title">{sessionTitle(session)}</span>
+            <span className="muted small chat-session-title">
+              {session.modelId} · {formatTime(session.updatedAt / 1000)}
+            </span>
+          </button>
+        ))}
+      </div>
+    </aside>
+  );
+}
+
 export default function Chat({ modelId }: PanelProps) {
-  const storageKey = `chat:${modelId}`;
-  const [messages, setMessages] = useState<ChatMessage[]>(() => loadLocal<ChatMessage[]>(storageKey, []));
-  const [params, setParams] = useState<ChatParams>(() => ({ ...DEFAULT_PARAMS, ...loadLocal<Partial<ChatParams>>("chat:params", {}) }));
+  const [sessions, setSessions] = useState<ChatSession[]>(loadSessions);
+  // null: cuộc trò chuyện mới, chưa lưu cho tới khi gửi câu đầu tiên.
+  const [activeId, setActiveId] = useState<string | null>(() => {
+    const saved = loadLocal<string | null>(STORAGE_KEYS.chatActive, null);
+    return sessions.some((s) => s.id === saved) ? saved : null;
+  });
+  const messages = sessions.find((s) => s.id === activeId)?.messages ?? NO_MESSAGES;
+  const [params, setParams] = useState<ChatParams>(() => ({ ...DEFAULT_PARAMS, ...loadLocal<Partial<ChatParams>>(STORAGE_KEYS.chatParams, {}) }));
   const [input, setInput] = useState("");
   const [showSettings, setShowSettings] = useState(false);
-  const [streaming, setStreaming] = useState(false);
+  // Phiên đang nhận câu trả lời; vẫn chuyển sang phiên khác được trong lúc đó.
+  const [streamingId, setStreamingId] = useState<string | null>(null);
+  const streaming = streamingId != null && streamingId === activeId;
   const abortRef = useRef<AbortController | null>(null);
   const logRef = useRef<HTMLDivElement>(null);
   // Chỉ tự cuộn xuống khi người dùng đang ở cuối khung chat, để còn kéo lên đọc được.
   const stickToBottom = useRef(true);
 
   useEffect(() => {
-    if (!streaming) saveLocal(storageKey, messages);
-  }, [messages, streaming, storageKey]);
+    if (streamingId == null) saveSessions(sessions);
+  }, [sessions, streamingId]);
 
-  useEffect(() => saveLocal("chat:params", params), [params]);
+  useEffect(() => saveLocal(STORAGE_KEYS.chatActive, activeId), [activeId]);
+
+  useEffect(() => saveLocal(STORAGE_KEYS.chatParams, params), [params]);
 
   useEffect(() => {
     const log = logRef.current;
@@ -181,22 +226,37 @@ export default function Chat({ modelId }: PanelProps) {
     stickToBottom.current = log.scrollHeight - log.scrollTop - log.clientHeight < 40;
   }
 
-  function updateLast(patch: Partial<ChatMessage> | ((last: ChatMessage) => Partial<ChatMessage>)) {
-    setMessages((list) => {
-      const copy = list.slice();
-      const last = copy[copy.length - 1];
-      copy[copy.length - 1] = { ...last, ...(typeof patch === "function" ? patch(last) : patch) };
-      return copy;
-    });
+  function updateMessages(sessionId: string, change: (messages: ChatMessage[]) => ChatMessage[]) {
+    setSessions((list) => list.map((s) => (s.id === sessionId ? { ...s, messages: change(s.messages), updatedAt: Date.now() } : s)));
   }
 
   async function generate(history: ChatMessage[]) {
     const payload = history.map(({ role, content }) => ({ role, content }));
     if (params.system.trim()) payload.unshift({ role: "system", content: params.system.trim() });
 
+    const startMessages: ChatMessage[] = [...history, { role: "assistant", content: "", reasoning: "" }];
+    let sessionId = activeId;
+    if (sessionId == null) {
+      const session = newSession(modelId, startMessages);
+      sessionId = session.id;
+      setSessions((list) => [...list, session]);
+      setActiveId(sessionId);
+    } else {
+      setSessions((list) => list.map((s) => (s.id === sessionId ? { ...s, modelId, messages: startMessages, updatedAt: Date.now() } : s)));
+    }
+    const targetId = sessionId;
+
+    function updateLast(patch: Partial<ChatMessage> | ((last: ChatMessage) => Partial<ChatMessage>)) {
+      updateMessages(targetId, (list) => {
+        const copy = list.slice();
+        const last = copy[copy.length - 1];
+        copy[copy.length - 1] = { ...last, ...(typeof patch === "function" ? patch(last) : patch) };
+        return copy;
+      });
+    }
+
     stickToBottom.current = true;
-    setMessages([...history, { role: "assistant", content: "", reasoning: "" }]);
-    setStreaming(true);
+    setStreamingId(targetId);
     const controller = new AbortController();
     abortRef.current = controller;
     const started = performance.now();
@@ -210,7 +270,7 @@ export default function Chat({ modelId }: PanelProps) {
           ms: performance.now() - started,
           ttft: firstTokenAt ? Math.round(firstTokenAt - started) : null,
           tokens: completionTokens,
-          tps: completionTokens && genSeconds ? Number((completionTokens / genSeconds).toFixed(1)) : null,
+          tps: decodeSpeed(completionTokens, genSeconds),
           stopped,
         },
       });
@@ -219,6 +279,7 @@ export default function Chat({ modelId }: PanelProps) {
     try {
       const response = await chatStream(
         {
+          model: modelId,
           messages: payload,
           temperature: Number(params.temperature),
           top_p: Number(params.top_p),
@@ -246,21 +307,32 @@ export default function Chat({ modelId }: PanelProps) {
       if (e instanceof Error && e.name === "AbortError") finish(true);
       else updateLast({ error: e instanceof Error ? e.message : String(e) });
     } finally {
-      setStreaming(false);
+      setStreamingId(null);
       abortRef.current = null;
     }
   }
 
+  function selectSession(id: string | null) {
+    stickToBottom.current = true;
+    setActiveId(id);
+  }
+
+  function deleteSession() {
+    if (activeId == null) return;
+    setSessions((list) => list.filter((s) => s.id !== activeId));
+    setActiveId(null);
+  }
+
   function send() {
     const text = input.trim();
-    if (!text || streaming) return;
+    if (!text || streamingId != null) return;
     setInput("");
     generate([...messages, { role: "user", content: text }]);
   }
 
   function regenerate() {
     const lastUser = messages.map((m) => m.role).lastIndexOf("user");
-    if (lastUser < 0 || streaming) return;
+    if (lastUser < 0 || streamingId != null) return;
     generate(messages.slice(0, lastUser + 1));
   }
 
@@ -276,66 +348,69 @@ export default function Chat({ modelId }: PanelProps) {
   }
 
   return (
-    <div className="chat">
-      <div className="row between wrap">
-        <div className="row wrap" title="Bật/tắt chế độ suy nghĩ của model (Qwen3, DeepSeek-R1…). Mặc định: theo model.">
-          <Brain size={16} />
-          <span className="small strong">Thinking</span>
-          <Segmented value={params.thinking} options={THINKING_OPTIONS} onChange={(v) => setParam("thinking", v)} />
-        </div>
-        <div className="row wrap">
-          <button type="button" className="btn ghost sm" onClick={() => setShowSettings(!showSettings)}>
-            <Settings2 size={14} /> Tham số
-          </button>
-          <button type="button" className="btn ghost sm" onClick={regenerate} disabled={streaming || !messages.length}>
-            <RotateCcw size={14} /> Tạo lại
-          </button>
-          <button type="button" className="btn ghost sm" onClick={() => setMessages([])} disabled={streaming || !messages.length}>
-            <Trash2 size={14} /> Xoá hội thoại
-          </button>
-        </div>
-      </div>
-
-      {showSettings && (
-        <div className="chat-settings">
-          <Field label="System prompt">
-            <textarea rows={2} value={params.system} onChange={(e) => setParam("system", e.target.value)} placeholder="Ví dụ: Bạn là trợ lý trả lời ngắn gọn bằng tiếng Việt." />
-          </Field>
-          <div className="form-grid three">
-            <Field label={`Temperature: ${params.temperature}`}>
-              <input type="range" min="0" max="2" step="0.05" value={params.temperature} onChange={(e) => setParam("temperature", e.target.value)} />
-            </Field>
-            <Field label={`Top P: ${params.top_p}`}>
-              <input type="range" min="0.05" max="1" step="0.05" value={params.top_p} onChange={(e) => setParam("top_p", e.target.value)} />
-            </Field>
-            <Field label="Tối đa token" hint="Gồm cả phần suy nghĩ. Model thinking cần nhiều hơn.">
-              <input type="number" min="1" step="256" value={params.max_tokens} onChange={(e) => setParam("max_tokens", e.target.value)} />
-            </Field>
+    <div className="chat-shell">
+      <SessionList sessions={sessions} activeId={activeId} onSelect={selectSession} />
+      <div className="chat">
+        <div className="row between wrap">
+          <div className="row wrap" title="Bật/tắt chế độ suy nghĩ của model (Qwen3, DeepSeek-R1…). Mặc định: theo model.">
+            <Brain size={16} />
+            <span className="small strong">Thinking</span>
+            <Segmented value={params.thinking} options={THINKING_OPTIONS} onChange={(v) => setParam("thinking", v)} />
           </div>
-          <button type="button" className="btn ghost sm" onClick={() => setParams(DEFAULT_PARAMS)}>
-            Về mặc định
-          </button>
+          <div className="row wrap">
+            <button type="button" className="btn ghost sm" onClick={() => setShowSettings(!showSettings)}>
+              <Settings2 size={14} /> Tham số
+            </button>
+            <button type="button" className="btn ghost sm" onClick={regenerate} disabled={streamingId != null || !messages.length}>
+              <RotateCcw size={14} /> Tạo lại
+            </button>
+            <button type="button" className="btn ghost sm" onClick={deleteSession} disabled={streaming || activeId == null}>
+              <Trash2 size={14} /> Xoá hội thoại
+            </button>
+          </div>
         </div>
-      )}
 
-      <div className="chat-log" ref={logRef} onScroll={onLogScroll}>
-        {messages.length === 0 && <div className="muted center">Gửi câu hỏi đầu tiên để bắt đầu. Enter để gửi, Shift+Enter để xuống dòng.</div>}
-        {messages.map((m, i) => (
-          <Message key={i} message={m} live={streaming && i === messages.length - 1} />
-        ))}
-      </div>
-
-      <div className="chat-input">
-        <textarea rows={2} value={input} onChange={(e) => setInput(e.target.value)} onKeyDown={onKeyDown} placeholder="Nhập câu hỏi…" />
-        {streaming ? (
-          <button type="button" className="btn" onClick={() => abortRef.current?.abort()}>
-            <Square size={16} /> Dừng
-          </button>
-        ) : (
-          <button type="button" className="btn primary" onClick={send} disabled={!input.trim()}>
-            <Send size={16} /> Gửi
-          </button>
+        {showSettings && (
+          <div className="chat-settings">
+            <Field label="System prompt">
+              <textarea rows={2} value={params.system} onChange={(e) => setParam("system", e.target.value)} placeholder="Ví dụ: Bạn là trợ lý trả lời ngắn gọn bằng tiếng Việt." />
+            </Field>
+            <div className="form-grid three">
+              <Field label={`Temperature: ${params.temperature}`}>
+                <input type="range" min="0" max="2" step="0.05" value={params.temperature} onChange={(e) => setParam("temperature", e.target.value)} />
+              </Field>
+              <Field label={`Top P: ${params.top_p}`}>
+                <input type="range" min="0.05" max="1" step="0.05" value={params.top_p} onChange={(e) => setParam("top_p", e.target.value)} />
+              </Field>
+              <Field label="Tối đa token" hint="Gồm cả phần suy nghĩ. Model thinking cần nhiều hơn.">
+                <input type="number" min="1" step="256" value={params.max_tokens} onChange={(e) => setParam("max_tokens", e.target.value)} />
+              </Field>
+            </div>
+            <button type="button" className="btn ghost sm" onClick={() => setParams(DEFAULT_PARAMS)}>
+              Về mặc định
+            </button>
+          </div>
         )}
+
+        <div className="chat-log" ref={logRef} onScroll={onLogScroll}>
+          {messages.length === 0 && <div className="muted center">Gửi câu hỏi đầu tiên để bắt đầu. Enter để gửi, Shift+Enter để xuống dòng.</div>}
+          {messages.map((m, i) => (
+            <Message key={i} message={m} live={streaming && i === messages.length - 1} />
+          ))}
+        </div>
+
+        <div className="chat-input">
+          <textarea rows={2} value={input} onChange={(e) => setInput(e.target.value)} onKeyDown={onKeyDown} placeholder="Nhập câu hỏi…" />
+          {streaming ? (
+            <button type="button" className="btn" onClick={() => abortRef.current?.abort()}>
+              <Square size={16} /> Dừng
+            </button>
+          ) : (
+            <button type="button" className="btn primary" onClick={send} disabled={!input.trim() || streamingId != null}>
+              <Send size={16} /> Gửi
+            </button>
+          )}
+        </div>
       </div>
     </div>
   );

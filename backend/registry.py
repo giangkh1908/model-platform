@@ -5,28 +5,14 @@ from __future__ import annotations
 import re
 import threading
 
-from .config import DEFAULT_OPTIONS, HOME, REGISTRY_FILE
+from .config import REGISTRY_FILE
 from .core import load_json, save_json
 
 
 class Registry:
     def __init__(self) -> None:
         self.lock = threading.RLock()
-        self.models: list[dict] = load_json(REGISTRY_FILE, None)
-        if self.models is None:
-            # Model đã cài từ trước
-            self.models = [{
-                "id": "strands-decider-2b",
-                "repo": "StrandsAgents/strands-decider-2B-qwen3.5-v1-2610",
-                "runtime": "decider",
-                "path": f"{HOME}/strands-decider/models/strands-decider-2B-qwen3.5-v1-2610",
-                "file": None,
-                "size": 4_800_000_000,
-                "status": "ready",
-                "options": dict(DEFAULT_OPTIONS["decider"]),
-                "managed_path": False,
-            }]
-            self.save()
+        self.models: list[dict] = load_json(REGISTRY_FILE, [])
         for m in self.models:  # tải dở khi panel tắt
             if m.get("status") == "downloading":
                 m["status"] = "error"

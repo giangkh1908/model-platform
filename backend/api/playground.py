@@ -14,17 +14,27 @@ from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import JSONResponse, StreamingResponse
 from pydantic import BaseModel, Field
 
-from ..config import MODEL_URL
 from ..core import http_json
-from ..runner import running_model
+from ..runner import SERVER
 
 router = APIRouter()
+
+# Tạo httpx client mất ~150 ms (nạp chứng chỉ SSL), nên dùng chung một cái thay vì tạo mỗi request.
+_stream_client: httpx.AsyncClient | None = None
+
+
+def _client() -> httpx.AsyncClient:
+    global _stream_client
+    if _stream_client is None:
+        _stream_client = httpx.AsyncClient(timeout=httpx.Timeout(600, connect=5))
+    return _stream_client
 
 
 # ---------------------------------------------------------------- thử model
 
 
 class ChatBody(BaseModel):
+    model: str | None = None  # None: model duy nhất đang chạy
     messages: list[dict]
     max_tokens: int = 1024
     temperature: float = 0.7
@@ -32,8 +42,8 @@ class ChatBody(BaseModel):
     thinking: bool | None = None  # None: để mặc định của model
 
 
-def _chat_payload(body: ChatBody, stream: bool) -> dict:
-    p = {"model": running_model(), "messages": body.messages, "max_tokens": max(1, body.max_tokens),
+def _chat_payload(body: ChatBody, mid: str, stream: bool) -> dict:
+    p = {"model": mid, "messages": body.messages, "max_tokens": max(1, body.max_tokens),
          "temperature": body.temperature, "stream": stream}
     if body.top_p is not None:
         p["top_p"] = body.top_p
@@ -47,8 +57,9 @@ def _chat_payload(body: ChatBody, stream: bool) -> dict:
 
 @router.post("/api/chat")
 def chat(body: ChatBody):
+    mid, url = SERVER.target(body.model)
     t = time.perf_counter()
-    res = http_json(MODEL_URL + "/v1/chat/completions", _chat_payload(body, False), timeout=600)
+    res = http_json(url + "/v1/chat/completions", _chat_payload(body, mid, False), timeout=600)
     ms = (time.perf_counter() - t) * 1000
     toks = (res.get("usage") or {}).get("completion_tokens") or 0
     res["_ms"] = round(ms)
@@ -59,18 +70,14 @@ def chat(body: ChatBody):
 @router.post("/api/chat/stream")
 async def chat_stream(body: ChatBody):
     """Chuyển tiếp luồng SSE từ vLLM / llama.cpp tới trình duyệt."""
-    payload = await run_in_threadpool(_chat_payload, body, True)
-    client = httpx.AsyncClient(timeout=httpx.Timeout(600, connect=5))
-    req = client.build_request("POST", MODEL_URL + "/v1/chat/completions", json=payload)
-    try:
-        upstream = await client.send(req, stream=True)
-    except httpx.HTTPError:
-        await client.aclose()
-        raise
+    mid, url = await run_in_threadpool(SERVER.target, body.model)
+    payload = _chat_payload(body, mid, True)
+    client = _client()
+    req = client.build_request("POST", url + "/v1/chat/completions", json=payload)
+    upstream = await client.send(req, stream=True)
     if upstream.status_code != 200:
         text = (await upstream.aread()).decode("utf-8", "replace")[:1000]
         await upstream.aclose()
-        await client.aclose()
         return JSONResponse({"error": text or f"Model trả lỗi {upstream.status_code}"}, upstream.status_code)
 
     async def gen():
@@ -81,28 +88,30 @@ async def chat_stream(body: ChatBody):
             yield f"data: {json.dumps({'error': str(e)})}\n\n".encode()
         finally:
             await upstream.aclose()
-            await client.aclose()
 
     return StreamingResponse(gen(), media_type="text/event-stream", headers={"cache-control": "no-cache"})
 
 
 @router.post("/api/ask")
 def ask(body: dict):
-    """Strands Decider: /v1/systemone."""
+    """Model ra quyết định (decider-ai): /v1/systemone."""
+    url = SERVER.url_of(body.pop("model", None))
     t = time.perf_counter()
-    res = http_json(MODEL_URL + "/v1/systemone", body, timeout=120)
+    res = http_json(url + "/v1/systemone", body, timeout=120)
     res["_ms"] = round((time.perf_counter() - t) * 1000)
     return res
 
 
 class EmbedBody(BaseModel):
+    model: str | None = None
     input: list[str]
 
 
 @router.post("/api/embed")
 def embed(body: EmbedBody):
+    mid, url = SERVER.target(body.model)
     t = time.perf_counter()
-    res = http_json(MODEL_URL + "/v1/embeddings", {"model": running_model(), "input": body.input}, timeout=120)
+    res = http_json(url + "/v1/embeddings", {"model": mid, "input": body.input}, timeout=120)
     vecs = [d["embedding"] for d in sorted(res.get("data", []), key=lambda d: d.get("index", 0))]
 
     def cos(a, b):
@@ -117,20 +126,23 @@ def embed(body: EmbedBody):
 
 
 class RerankBody(BaseModel):
+    model: str | None = None
     query: str
     documents: list[str]
 
 
 @router.post("/api/rerank")
 def rerank(body: RerankBody):
+    mid, url = SERVER.target(body.model)
     t = time.perf_counter()
-    res = http_json(MODEL_URL + "/rerank", {"model": running_model(), "query": body.query,
-                                            "documents": body.documents}, timeout=120)
+    res = http_json(url + "/rerank", {"model": mid, "query": body.query,
+                                      "documents": body.documents}, timeout=120)
     res["_ms"] = round((time.perf_counter() - t) * 1000)
     return res
 
 
 class ImageBody(BaseModel):
+    model: str | None = None
     prompt: str = Field(min_length=1, max_length=2000)
     size: str = "1024x1024"
     steps: int | None = Field(default=None, ge=1, le=100)
@@ -139,22 +151,24 @@ class ImageBody(BaseModel):
 
 @router.post("/api/image")
 def image(body: ImageBody):
+    mid, url = SERVER.target(body.model)
     t = time.perf_counter()
-    payload = {"model": running_model(), "prompt": body.prompt, "size": body.size, "n": 1}
+    payload = {"model": mid, "prompt": body.prompt, "size": body.size, "n": 1}
     if body.steps is not None:
         payload["steps"] = body.steps
     if body.seed is not None:
         payload["seed"] = body.seed
-    res = http_json(MODEL_URL + "/v1/images/generations", payload, timeout=600)
+    res = http_json(url + "/v1/images/generations", payload, timeout=600)
     return {"_ms": round((time.perf_counter() - t) * 1000), "image": res["data"][0]["b64_json"]}
 
 
 @router.get("/api/tts/voices")
-def tts_voices():
-    return http_json(MODEL_URL + "/v1/voices", timeout=10)
+def tts_voices(model: str | None = None):
+    return http_json(SERVER.url_of(model) + "/v1/voices", timeout=10)
 
 
 class TTSBody(BaseModel):
+    model: str | None = None
     input: str = Field(min_length=1, max_length=1000)
     voice: str | None = None
     ref_audio: str | None = None  # WAV mã base64, dùng để clone giọng
@@ -162,13 +176,14 @@ class TTSBody(BaseModel):
 
 @router.post("/api/tts")
 def tts(body: TTSBody):
+    url = SERVER.url_of(body.model)
     t = time.perf_counter()
     payload = {"input": body.input}
     if body.ref_audio:
         payload["ref_audio"] = body.ref_audio
     elif body.voice:
         payload["voice"] = body.voice
-    req = urllib.request.Request(MODEL_URL + "/v1/audio/speech", json.dumps(payload).encode(),
+    req = urllib.request.Request(url + "/v1/audio/speech", json.dumps(payload).encode(),
                                  {"content-type": "application/json"})
     try:
         with urllib.request.urlopen(req, timeout=600) as r:

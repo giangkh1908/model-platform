@@ -18,7 +18,7 @@ from fastapi.staticfiles import StaticFiles
 from . import presence
 from .api import finetune, models, playground, registry, system
 from .config import DEV_ORIGINS, FRONTEND_DIST, NO_WINDOW, PANEL_HOST, PANEL_PORT, ROOT_PID_ENV
-from .core import LOG, health
+from .core import LOG
 from .finetune.gpu_queue import QUEUE as FT_QUEUE
 from .monitor import MON
 from .runner import SERVER
@@ -31,8 +31,8 @@ def quit_platform() -> bool:
     if FT_QUEUE.busy():
         return False
     LOG.add("Không còn tab giao diện nào mở, đang tắt nền tảng…")
-    if SERVER.alive() or health() is not None:
-        SERVER.stop()
+    if SERVER.any_running():
+        SERVER.stop_all()
     root = os.environ.get(ROOT_PID_ENV) or str(os.getpid())
     subprocess.run(["taskkill", "/F", "/T", "/PID", root], creationflags=NO_WINDOW, capture_output=True)
     return True
@@ -46,8 +46,8 @@ async def lifespan(_: FastAPI):
     yield
     # Tắt bảng điều khiển thì tắt luôn model và job fine-tune, để không còn gì chạy ngầm chiếm VRAM.
     await run_in_threadpool(FT_QUEUE.shutdown)
-    if SERVER.alive() or health() is not None:
-        await run_in_threadpool(SERVER.stop)
+    if SERVER.any_running():
+        await run_in_threadpool(SERVER.stop_all)
 
 
 app = FastAPI(title="Model Platform", version="2.0", lifespan=lifespan)

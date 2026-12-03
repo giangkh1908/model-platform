@@ -6,7 +6,7 @@ export type ModeId = "decide" | "chat" | "embed" | "rerank" | "image" | "tts";
 export type FitLevel = "ok" | "tight" | "too_big";
 
 export const RUNTIME_NAMES: Record<RuntimeId, string> = {
-  decider: "Strands Decider",
+  decider: "Decider (decider-ai)",
   vllm: "vLLM",
   llamacpp: "llama.cpp",
   diffusers: "Diffusers (sinh ảnh)",
@@ -35,7 +35,7 @@ export interface OptionField {
 
 /** Tuỳ chọn chỉnh được của từng runtime (khớp OPTION_LIMITS ở backend/runner.py). */
 export const OPTION_FIELDS: Partial<Record<RuntimeId, OptionField[]>> = {
-  decider: [{ key: "max_concurrency", label: "Song song", step: 1, min: 1, max: 40, hint: "Số request xử lý cùng lúc" }],
+  decider: [{ key: "ctx", label: "State tối đa (token)", step: 256, min: 256, max: 32768, hint: "DECIDER_MAX_STATE_TOKENS; lớn hơn tốn VRAM hơn" }],
   vllm: [
     { key: "ctx", label: "Ngữ cảnh (token)", step: 256, min: 256, max: 262144, hint: "--max-model-len" },
     { key: "gpu_util", label: "Tỉ lệ VRAM", step: 0.05, min: 0.3, max: 0.95, hint: "--gpu-memory-utilization" },

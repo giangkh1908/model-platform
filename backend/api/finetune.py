@@ -5,7 +5,6 @@ from __future__ import annotations
 from fastapi import APIRouter
 from pydantic import BaseModel, Field
 
-from ..core import health
 from ..finetune import builds as ft_builds
 from ..finetune import datasets as ft_datasets
 from ..finetune import evals as ft_evals
@@ -20,6 +19,7 @@ from ..finetune.store import save_upload
 from ..finetune.tasks import TASKS as FT_TASKS
 from ..finetune.tasks import task_of
 from ..registry import REG
+from ..runner import SERVER
 
 router = APIRouter()
 
@@ -215,7 +215,7 @@ def finetune_jobs():
 @router.post("/api/finetune/jobs")
 def finetune_job_create(body: JobBody):
     m = ft_jobs.create(body.model_dump())
-    note = " Model đang chạy sẽ được tắt khi tới lượt." if health() is not None else ""
+    note = " Model đang chạy sẽ được tắt khi tới lượt." if SERVER.any_running() else ""
     return {"message": f"Đã thêm \"{m['name']}\" vào hàng đợi.{note}", "id": m["id"]}
 
 

@@ -39,8 +39,7 @@ class FakeConnector(RuntimeConnector):
 def setup(tmp_path, monkeypatch):
     store = MetaStore("queue-test", "việc")
     monkeypatch.setattr(store, "root", tmp_path)
-    monkeypatch.setattr(gpu_queue.SERVER, "alive", lambda: False)
-    monkeypatch.setattr(gpu_queue, "health", lambda: None)
+    monkeypatch.setattr(gpu_queue.SERVER, "any_running", lambda: False)
     finished = []
     runner = gpu_queue.Runner(store=store, command="train", prepare=lambda m: (store.dir(m["id"]), f"việc {m['id']}"),
                               python=lambda m: "/py", finish=lambda m, state: finished.append(state))
