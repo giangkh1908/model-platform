@@ -58,6 +58,15 @@ def _is_stop(tokenizer, token_id: int) -> bool:
     return token_id == tokenizer.eos_token_id or token_id in set(tokenizer.all_special_ids)
 
 
+def _span_tokens(tokenizer, ids: list[int], offsets: list, start: int, end: int) -> list[int]:
+    """Chỉ số token của một đoạn content [start, end): token chạm vào đoạn đó, cộng token kết thúc lượt ngay sau
+    (vd. <|im_end|>) để model học dừng."""
+    hit = [i for i, (s, e) in enumerate(offsets) if e > s and s < end and e > start]
+    if hit and hit[-1] + 1 < len(ids) and _is_stop(tokenizer, ids[hit[-1] + 1]):
+        hit.append(hit[-1] + 1)
+    return hit
+
+
 def assistant_spans(tokenizer, messages: list[dict], train_on: str,
                     max_length: int | None = None) -> tuple[list[int], list[int]]:
     """(input_ids, labels): render cả hội thoại một lần, token được học là token chạm vào content của lượt assistant
@@ -69,17 +78,29 @@ def assistant_spans(tokenizer, messages: list[dict], train_on: str,
     offsets = list(enc["offset_mapping"])
     keep = [False] * len(ids)
     for start, end in _content_spans(text, messages, train_on):
-        last = -1
-        for i, (s, e) in enumerate(offsets):
-            if e > s and s < end and e > start:
-                keep[i] = True
-                last = i
-        if 0 <= last + 1 < len(ids) and _is_stop(tokenizer, ids[last + 1]):
-            keep[last + 1] = True
+        for i in _span_tokens(tokenizer, ids, offsets, start, end):
+            keep[i] = True
     labels = [x if k else IGNORE for x, k in zip(ids, keep)]
     if max_length is not None:
         ids, labels = ids[:max_length], labels[:max_length]
     return ids, labels
+
+
+def render_spans(tokenizer, messages: list[dict]) -> dict:
+    """Chuỗi sau khi ghép chat template và các đoạn ký tự [start, end) được tính loss: `learned` (train_on =
+    all_assistant) và `last_only` (last_assistant). Cùng logic với assistant_spans nên khớp đúng thứ train sẽ học."""
+    text = tokenizer.apply_chat_template(messages, tokenize=False)
+    enc = tokenizer(text, add_special_tokens=False, return_offsets_mapping=True)
+    ids, offsets = list(enc["input_ids"]), list(enc["offset_mapping"])
+
+    def ranges(train_on: str) -> list[list[int]]:
+        out = []
+        for start, end in _content_spans(text, messages, train_on):
+            hit = _span_tokens(tokenizer, ids, offsets, start, end)
+            out.append([min([start] + [offsets[i][0] for i in hit]), max([end] + [offsets[i][1] for i in hit])])
+        return out
+
+    return {"text": text, "learned": ranges("all_assistant"), "last_only": ranges("last_assistant")}
 
 
 def encode_sample(tokenizer, messages: list[dict], train_on: str, max_length: int) -> dict | None:

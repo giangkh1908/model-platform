@@ -1,16 +1,14 @@
 // Khai báo về runtime và chế độ chạy model: tên hiển thị, VRAM, tuỳ chọn của từng runtime, endpoint kiểu OpenAI.
 import type { ModelEntry } from "../types/api.ts";
 
-export type RuntimeId = "decider" | "vllm" | "llamacpp" | "diffusers" | "vieneu";
-export type ModeId = "decide" | "chat" | "embed" | "rerank" | "image" | "tts";
+export type RuntimeId = "decider" | "vllm" | "llamacpp";
+export type ModeId = "decide" | "chat" | "embed" | "rerank";
 export type FitLevel = "ok" | "tight" | "too_big";
 
 export const RUNTIME_NAMES: Record<RuntimeId, string> = {
   decider: "Decider (decider-ai)",
   vllm: "vLLM",
   llamacpp: "llama.cpp",
-  diffusers: "Diffusers (sinh ảnh)",
-  vieneu: "VieNeu-TTS (giọng nói)",
 };
 
 export const MODE_NAMES: Record<ModeId, string> = {
@@ -18,8 +16,6 @@ export const MODE_NAMES: Record<ModeId, string> = {
   chat: "Chat",
   embed: "Embedding",
   rerank: "Reranker",
-  image: "Sinh ảnh",
-  tts: "Giọng nói",
 };
 
 export const VRAM_GB = 12;
@@ -54,12 +50,8 @@ export function modeName(mode: string): string {
   return MODE_NAMES[mode as ModeId] ?? mode;
 }
 
-/** Các chế độ có thể chọn cho một runtime (model sinh ảnh / giọng nói chỉ có một chế độ). */
-export function modeChoicesOf(runtime: string): ModeId[] {
-  if (runtime === "diffusers") return ["image"];
-  if (runtime === "vieneu") return ["tts"];
-  return ["chat", "embed", "rerank"];
-}
+/** Các chế độ chọn được cho model chạy bằng vLLM / llama.cpp. */
+export const MODE_CHOICES: ModeId[] = ["chat", "embed", "rerank"];
 
 export function modeOf(model: Pick<ModelEntry, "mode" | "runtime"> | null | undefined): string {
   if (model?.mode) return model.mode;
@@ -94,7 +86,5 @@ export function endpointOf(runtime: string | null, mode: string | null): string 
   if (runtime === "decider") return "/v1/systemone";
   if (mode === "embed") return "/v1/embeddings";
   if (mode === "rerank") return "/rerank";
-  if (mode === "image") return "/v1/images/generations";
-  if (mode === "tts") return "/v1/audio/speech";
   return "/v1/chat/completions";
 }

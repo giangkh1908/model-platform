@@ -81,20 +81,28 @@ export function SpecView({ title }: { title: SpecTitle }) {
   );
 }
 
-/** Vài dòng "như thật" gửi runtime. */
+const EXAMPLES_STEP = 2;
+
+/** Mẫu sau khi build: vài dòng đầu, xem thêm nếu còn. */
 function Examples({ examples, spec, taskId }: { examples: BuildRow[]; spec: BuildSpec; taskId: string }) {
+  const [shown, setShown] = useState(EXAMPLES_STEP);
   const ui = taskUiOf(taskId);
   if (!ui || !examples.length) return null;
   return (
-    <details>
-      <summary className="small muted">Xem {examples.length} dòng gửi runtime</summary>
-      <div className="stack">
-        {examples.map((e, i) => (
-          <ui.ExampleRow key={i} row={e} spec={spec} />
-        ))}
-        {ui.examplesNote && <span className="small muted">{ui.examplesNote}</span>}
-      </div>
-    </details>
+    <div className="stack">
+      <div className="subhead">Mẫu sau khi build</div>
+      {examples.slice(0, shown).map((e, i) => (
+        <ui.ExampleRow key={i} row={e} spec={spec} />
+      ))}
+      {examples.length > shown && (
+        <div>
+          <button type="button" className="btn sm" onClick={() => setShown(shown + EXAMPLES_STEP)}>
+            Xem thêm ({examples.length - shown} mẫu)
+          </button>
+        </div>
+      )}
+      {ui.examplesNote && <span className="small muted">{ui.examplesNote}</span>}
+    </div>
   );
 }
 

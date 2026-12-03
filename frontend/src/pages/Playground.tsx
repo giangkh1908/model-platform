@@ -8,9 +8,7 @@ import { useModelActions } from "../modelActions.ts";
 import Chat from "../playground/Chat.tsx";
 import Decide from "../playground/Decide.tsx";
 import Embed from "../playground/Embed.tsx";
-import ImageGen from "../playground/ImageGen.tsx";
 import Rerank from "../playground/Rerank.tsx";
-import Speak from "../playground/Speak.tsx";
 import { useApp } from "../store.tsx";
 import type { Status } from "../types/api.ts";
 
@@ -20,7 +18,7 @@ export interface PanelProps {
 }
 
 /** Mỗi chế độ chạy model một khung thử. Thêm chế độ mới: thêm một mục ở đây. */
-const PANELS: Record<string, ComponentType<PanelProps>> = { chat: Chat, decide: Decide, embed: Embed, rerank: Rerank, image: ImageGen, tts: Speak };
+const PANELS: Record<string, ComponentType<PanelProps>> = { chat: Chat, decide: Decide, embed: Embed, rerank: Rerank };
 
 function NotRunning({ status }: { status: Status }) {
   const { busy } = useApp();

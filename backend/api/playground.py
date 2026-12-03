@@ -1,18 +1,15 @@
-"""Thử model đang chạy: chat, decider, embedding, rerank, sinh ảnh, giọng nói."""
+"""Thử model đang chạy: chat, decider, embedding, rerank."""
 
 from __future__ import annotations
 
-import base64
 import json
 import time
-import urllib.error
-import urllib.request
 
 import httpx
 from fastapi import APIRouter
 from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import JSONResponse, StreamingResponse
-from pydantic import BaseModel, Field
+from pydantic import BaseModel
 
 from ..core import http_json
 from ..runner import SERVER
@@ -139,61 +136,3 @@ def rerank(body: RerankBody):
                                       "documents": body.documents}, timeout=120)
     res["_ms"] = round((time.perf_counter() - t) * 1000)
     return res
-
-
-class ImageBody(BaseModel):
-    model: str | None = None
-    prompt: str = Field(min_length=1, max_length=2000)
-    size: str = "1024x1024"
-    steps: int | None = Field(default=None, ge=1, le=100)
-    seed: int | None = None
-
-
-@router.post("/api/image")
-def image(body: ImageBody):
-    mid, url = SERVER.target(body.model)
-    t = time.perf_counter()
-    payload = {"model": mid, "prompt": body.prompt, "size": body.size, "n": 1}
-    if body.steps is not None:
-        payload["steps"] = body.steps
-    if body.seed is not None:
-        payload["seed"] = body.seed
-    res = http_json(url + "/v1/images/generations", payload, timeout=600)
-    return {"_ms": round((time.perf_counter() - t) * 1000), "image": res["data"][0]["b64_json"]}
-
-
-@router.get("/api/tts/voices")
-def tts_voices(model: str | None = None):
-    return http_json(SERVER.url_of(model) + "/v1/voices", timeout=10)
-
-
-class TTSBody(BaseModel):
-    model: str | None = None
-    input: str = Field(min_length=1, max_length=1000)
-    voice: str | None = None
-    ref_audio: str | None = None  # WAV mã base64, dùng để clone giọng
-
-
-@router.post("/api/tts")
-def tts(body: TTSBody):
-    url = SERVER.url_of(body.model)
-    t = time.perf_counter()
-    payload = {"input": body.input}
-    if body.ref_audio:
-        payload["ref_audio"] = body.ref_audio
-    elif body.voice:
-        payload["voice"] = body.voice
-    req = urllib.request.Request(url + "/v1/audio/speech", json.dumps(payload).encode(),
-                                 {"content-type": "application/json"})
-    try:
-        with urllib.request.urlopen(req, timeout=600) as r:
-            wav = r.read()
-    except urllib.error.HTTPError as e:  # máy chủ TTS báo lỗi có nội dung (ví dụ văn bản rỗng): hiện đúng thông báo
-        try:
-            message = json.loads(e.read())["error"]["message"]
-        except (ValueError, KeyError, TypeError):
-            message = None
-        if message is None:
-            raise
-        raise ValueError(message) from None
-    return {"_ms": round((time.perf_counter() - t) * 1000), "audio": base64.b64encode(wav).decode("ascii")}

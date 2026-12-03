@@ -3,7 +3,7 @@ import { Boxes, Download, ExternalLink, Heart, Play, RotateCw, Save, Search, Squ
 import * as modelsApi from "../api/models.ts";
 import type { ModelOptions } from "../api/models.ts";
 import { Bar, Card, Chip, CopyButton, Empty, Field, Segmented, Spinner } from "../components/ui.tsx";
-import { OPTION_FIELDS, fitOf, modeChoicesOf, modeName, modeOf, runtimeName } from "../config/runtime.ts";
+import { MODE_CHOICES, OPTION_FIELDS, fitOf, modeName, modeOf, runtimeName } from "../config/runtime.ts";
 import { compact, duration, gb, percent, speed } from "../lib/format.ts";
 import { instanceOf, useModelActions } from "../modelActions.ts";
 import { useApp } from "../store.tsx";
@@ -311,7 +311,7 @@ function OptionsEditor({ model, active }: { model: ModelEntry; active: boolean }
   const fields = OPTION_FIELDS[model.runtime as keyof typeof OPTION_FIELDS] ?? [];
   const draftMode = typeof draft.mode === "string" ? draft.mode : null;
   const currentMode = draftMode ?? modeOf(model);
-  const modeChoices = modeChoicesOf(model.runtime);
+
   const changed = Object.keys(draft).length > 0;
 
   function setValue(key: string, value: number | string) {
@@ -343,7 +343,7 @@ function OptionsEditor({ model, active }: { model: ModelEntry; active: boolean }
         <label className="option">
           <span>Chế độ</span>
           <select value={currentMode} onChange={(e) => setValue("mode", e.target.value)}>
-            {modeChoices.map((m) => (
+            {MODE_CHOICES.map((m) => (
               <option key={m} value={m}>
                 {modeName(m)}
               </option>

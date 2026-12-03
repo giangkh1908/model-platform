@@ -60,4 +60,12 @@ def test_network_error_keeps_original_runtime(fake_hub, monkeypatch):
 
 
 def test_no_counterpart_for_other_modes(fake_hub):
-    assert hf.counterparts("org/m", {}, "vllm", "tts") == []
+    assert hf.counterparts("org/m", {}, "vllm", "decide") == []
+
+
+def test_image_and_speech_repos_are_rejected(fake_hub):
+    fake_hub["org/img"] = api_info("org/img", ["model_index.json", "unet/x.safetensors"])
+    fake_hub["org/voice"] = {**api_info("org/voice", ["m.gguf", "config.json"]), "pipeline_tag": "text-to-speech"}
+    for repo in ("org/img", "org/voice"):
+        with pytest.raises(ValueError, match="sinh ảnh / giọng nói"):
+            hf.inspect(repo)

@@ -8,7 +8,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
-from .config import GPU_VRAM_GB, IMAGE_MODES, MODES, RUNTIME_NAMES, TTS_MODES
+from .config import GPU_VRAM_GB, MODES, RUNTIME_NAMES
 from .core import hf_token
 
 
@@ -189,17 +189,13 @@ def inspect(text: str) -> dict:
            "license": card.get("license"), "downloads": info.get("downloads"), "likes": info.get("likes"),
            "updated": info.get("lastModified"), "gguf_files": [], "warnings": []}
 
+    if res["pipeline_tag"] in ("text-to-speech", "text-to-image") or "model_index.json" in names:
+        raise ValueError("Nền tảng không hỗ trợ model sinh ảnh / giọng nói.")
     if is_decider(names):
         # Chỉ tải phần chữ ở thư mục gốc; thư mục vision/ (đọc ảnh) chưa dùng, xem downloads._script.
         root = [s for s in sib if "/" not in s["rfilename"]]
         weights = sum(s.get("size") or 0 for s in root if s["rfilename"].endswith(".safetensors"))
         res.update(runtime="decider", base_model=_base(card), size=sum(s.get("size") or 0 for s in root), weights=weights)
-    elif res["pipeline_tag"] == "text-to-speech":  # kiểm tra trước GGUF: repo giọng nói có thể kèm file .gguf
-        total = sum(s.get("size") or 0 for s in sib)
-        res.update(runtime="vieneu", mode="tts", size=total, weights=total, has_safetensors=True)
-        res["runtimes"] = [{"id": "vieneu", "name": "VieNeu-TTS (giọng nói)",
-                            "note": "Runtime duy nhất chạy model giọng nói (VieNeu-TTS). Hỗ trợ clone giọng từ file mẫu."}]
-        res["modes"] = TTS_MODES
     elif files := gguf_files(sib):
         rec = next(f for f in files if f.get("recommended"))
         res.update(runtime="llamacpp", mode=guess_mode(repo, res["pipeline_tag"], tags, lib), gguf_files=files,
@@ -212,16 +208,6 @@ def inspect(text: str) -> dict:
         if others:
             res["runtimes"][0]["note"] = "Chạy bản GGUF này bằng llama.cpp."
             res["runtimes"] += others
-    elif "model_index.json" in names:  # pipeline diffusers (model sinh ảnh)
-        # Chỉ lấy file trong thư mục con (unet/, vae/…); file gộp ở thư mục gốc là bản khác, không dùng chung
-        fp16 = [s for s in sib if "/" in s["rfilename"] and s["rfilename"].endswith("fp16.safetensors")]
-        if not fp16:
-            raise ValueError("Repo sinh ảnh này không có bản fp16 (*fp16.safetensors): nền tảng chưa hỗ trợ.")
-        weights = sum(s.get("size") or 0 for s in fp16)
-        res.update(runtime="diffusers", mode="image", size=weights, weights=weights, has_safetensors=True)
-        res["runtimes"] = [{"id": "diffusers", "name": "Diffusers (sinh ảnh)",
-                            "note": "Runtime duy nhất chạy model sinh ảnh (diffusers, bản fp16)."}]
-        res["modes"] = IMAGE_MODES
     elif any(n.endswith((".safetensors", ".bin")) and "/" not in n for n in names):
         has_st = any(n.endswith(".safetensors") for n in names)
         ext = ".safetensors" if has_st else ".bin"

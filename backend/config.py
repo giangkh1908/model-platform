@@ -45,7 +45,6 @@ CHAT_PY = DECIDER_PY
 HF = f"{DECIDER_VENV}/bin/hf"
 VLLM_BIN = f"{HOME}/model-platform/runtimes/vllm/.venv/bin/vllm"
 LLAMA_DIR = f"{HOME}/model-platform/runtimes/llama.cpp/current/llama-b12600"
-DIFFUSERS_PY = f"{HOME}/model-platform/runtimes/diffusers/.venv/bin/python"
 
 
 def wsl_path(path: Path) -> str:
@@ -57,33 +56,24 @@ def wsl_path(path: Path) -> str:
     return f"/mnt/{drive.lower()}{rest}"
 
 
-IMAGE_SERVER = wsl_path(ROOT / "runtime" / "image_server.py")  # đường dẫn trong WSL tới máy chủ sinh ảnh
-TTS_SERVER = wsl_path(ROOT / "runtime" / "tts_server.py")  # máy chủ giọng nói VieNeu-TTS
 FINETUNE_DIR = DATA / "finetune"  # job, dữ liệu đã chia, chỉ số (phía Windows, backend đọc trực tiếp)
 # Runtime fine-tune nằm trong repo này (runtime/finetune), chạy trong WSL qua python của venv từng kỹ thuật.
 FINETUNE_RUN = wsl_path(ROOT / "runtime" / "finetune" / "run.py")
 FINETUNE_OUT = f"{HOME}/model-platform/finetune"  # checkpoint sau fine-tune (phía WSL, đọc ghi nhanh hơn /mnt/c)
-VIENEU_PY = f"{HOME}/model-platform/runtimes/tts/.venv/bin/python"
-SERVER_PATTERNS = ["decider.serve:app", "vllm serve", "llama-server", "VLLM::EngineCore", "image_server.py", "tts_server.py"]
+SERVER_PATTERNS = ["decider.serve:app", "vllm serve", "llama-server", "VLLM::EngineCore"]
 
-RUNTIME_NAMES = {"decider": "Decider (decider-ai)", "vllm": "vLLM", "llamacpp": "llama.cpp", "diffusers": "Diffusers (sinh ảnh)",
-                 "vieneu": "VieNeu-TTS (giọng nói)"}
-RUNTIME_BINS = {"decider": f"{DECIDER_VENV}/bin/uvicorn", "vllm": VLLM_BIN, "llamacpp": f"{LLAMA_DIR}/llama-server",
-                "diffusers": DIFFUSERS_PY, "vieneu": VIENEU_PY}
+RUNTIME_NAMES = {"decider": "Decider (decider-ai)", "vllm": "vLLM", "llamacpp": "llama.cpp"}
+RUNTIME_BINS = {"decider": f"{DECIDER_VENV}/bin/uvicorn", "vllm": VLLM_BIN, "llamacpp": f"{LLAMA_DIR}/llama-server"}
 DEFAULT_OPTIONS = {
     "decider": {"ctx": 8192},
     "vllm": {"ctx": 8192, "gpu_util": 0.9},
     "llamacpp": {"ctx": 8192, "parallel": 4},
-    "diffusers": {},
-    "vieneu": {},
 }
 MODES = [
     {"id": "chat", "name": "Chat (sinh chữ)"},
     {"id": "embed", "name": "Embedding (vector)"},
     {"id": "rerank", "name": "Reranker (xếp hạng tài liệu)"},
 ]
-IMAGE_MODES = [{"id": "image", "name": "Sinh ảnh (text → ảnh)"}]
-TTS_MODES = [{"id": "tts", "name": "Giọng nói (văn bản → tiếng nói)"}]
 
 NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
 ROOT_PID_ENV = "MODEL_PLATFORM_ROOT_PID"  # PID của tiến trình chạy platform_server.py (tiến trình giám sát khi --reload)

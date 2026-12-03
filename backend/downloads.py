@@ -90,13 +90,6 @@ def _script(m: dict) -> str:
             skip.append("*.bin")
         steps.append(f"{HF} download {q(repo)} --local-dir {q(path)} {' '.join('--exclude ' + q(s) for s in skip)}")
         steps.append(f"test -f {q(path + '/config.json')} || {{ echo 'Thiếu config.json sau khi tải'; exit 1; }}")
-    elif m["runtime"] == "vieneu":  # cache của thư viện nằm trong thư mục model, để xóa model là dọn sạch
-        steps.append(f"env HF_HUB_CACHE={q(path + '/hf')} {HF} download {q(repo)}")
-        steps.append(f"test -d {q(path + '/hf')} || {{ echo 'Không tải được model giọng nói'; exit 1; }}")
-    elif m["runtime"] == "diffusers":  # chỉ lấy bản fp16 và file cấu hình, bỏ bản fp32 để đỡ tốn dung lượng
-        inc = ["*.json", "*.txt", "*.model", "*/*fp16.safetensors"]
-        steps.append(f"{HF} download {q(repo)} --local-dir {q(path)} {' '.join('--include ' + q(p) for p in inc)}")
-        steps.append(f"test -f {q(path + '/model_index.json')} || {{ echo 'Thiếu model_index.json sau khi tải'; exit 1; }}")
     else:  # decider: trọng số đã gộp ở thư mục gốc; bỏ thư mục con (vision/: phần đọc ảnh chưa dùng)
         steps.append(f"{HF} download {q(repo)} --local-dir {q(path)} --exclude '*/*'")
         steps.append(f"test -f {q(path + '/decider_config.json')} || {{ echo 'Thiếu decider_config.json sau khi tải'; exit 1; }}")

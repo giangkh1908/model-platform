@@ -4,6 +4,7 @@ import type {
   BuildBody,
   BuildPreview,
   BuildRow,
+  ChatMessage,
   Dataset,
   EvalChoices,
   EvalDetail,
@@ -12,6 +13,7 @@ import type {
   JobDetail,
   Message,
   ParamValues,
+  RenderedChat,
   PublishDefaults,
   Source,
   Task,
@@ -161,4 +163,9 @@ export function stopEval(id: string): Promise<Message> {
 
 export function deleteEval(id: string): Promise<Message> {
   return request(`/api/finetune/evals/${seg(id)}`, { method: "DELETE" });
+}
+
+/** Hội thoại qua chat template của model (nạp tokenizer trong WSL nên có thể mất vài giây). */
+export function renderChat(model: string, messages: ChatMessage[]): Promise<RenderedChat> {
+  return request("/api/finetune/render", { body: { task: "chat_sft", model, messages } });
 }

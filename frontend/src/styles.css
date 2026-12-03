@@ -429,3 +429,5 @@ table.data tr.clickable:hover td { background: var(--surface-2); }
 .convo-msg.assistant { border-color: color-mix(in srgb, var(--accent) 55%, var(--border)); border-left-width: 3px; background: var(--surface); }
 .convo-role { font-size: 11px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.05em; color: var(--muted); }
 .convo-text { white-space: pre-wrap; word-break: break-word; }
+.render-text { white-space: pre-wrap; word-break: break-word; }
+.render-text mark.learned { background: color-mix(in srgb, var(--accent) 28%, transparent); color: inherit; border-radius: 3px; }

@@ -110,6 +110,11 @@ Runtime: `finetune_runtime/techniques/chat_sft.py` (transformers + peft + bitsan
   (theo offset ký tự) và chỉ tính loss trên các token đó cộng token kết thúc lượt (vd. `<|im_end|>`). Không phụ thuộc
   việc template đổi phần lượt cũ (vd. Qwen3 bỏ `<think>`). Không tìm thấy content thì báo lỗi rõ ràng.
   Khi sinh lúc chấm golden, runtime truyền `enable_thinking=False` cho template.
+- Xem trước chat template: `runtime/finetune/render_chat.py` (đứng riêng, không thuộc lệnh train / eval) đọc stdin
+  `{"model_path", "messages"}`, render bằng `apply_chat_template` như lúc train và in một dòng JSON
+  `{"text", "learned": [[start, end]...], "last_only": [[start, end]]}`: các đoạn tính loss với `train_on` =
+  `all_assistant` / `last_assistant` (đã gồm token kết thúc lượt), theo đơn vị UTF-16 của `text`, dùng chung logic
+  tìm đoạn với `chat_data.py`. Lỗi thì in `{"error": "..."}` và thoát mã 1. Backend gọi qua `POST /api/finetune/render`.
 - Tham số riêng (ngoài tham số chung):
 
   | key | giá trị | ghi chú |

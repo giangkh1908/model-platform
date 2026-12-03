@@ -229,7 +229,7 @@ backend/                FastAPI
   model_registry.py     interface ModelRegistry (MLflow)
 frontend/               React + Vite + TypeScript: src/api (gọi backend), src/types (kiểu dữ liệu API), src/config,
                         src/lib, src/components, src/pages, src/finetune, src/playground
-runtime/                chạy trong WSL: image_server.py, tts_server.py; finetune/ là runtime fine-tune (run.py + finetune_runtime/)
+runtime/                chạy trong WSL: finetune/ là runtime fine-tune (run.py + finetune_runtime/)
 infra/mlflow/           Dockerfile của MLflow server (docker-compose.yml ở gốc)
 tests/                  pytest
 docs/                   runtime-protocol.md (hợp đồng backend <-> runtime fine-tune)

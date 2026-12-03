@@ -204,19 +204,6 @@ export interface RerankResponse extends Timed {
   results?: { index: number; relevance_score: number }[];
 }
 
-export interface ImageResponse extends Timed {
-  image: string;
-}
-
-export interface TtsResponse extends Timed {
-  audio: string;
-}
-
-export interface Voice {
-  id: string;
-  label: string;
-}
-
 // ---------------------------------------------------------------- prompt
 
 export type PromptKindId = "system" | "intent" | "gate";
@@ -402,6 +389,14 @@ export interface ChatRow {
 }
 
 export type BuildRow = DeciderRow | ChatRow;
+
+/** Kết quả POST /api/finetune/render: hội thoại sau chat template; các khoảng là [bắt đầu, kết thúc) ký tự trong text. */
+export interface RenderedChat {
+  text: string;
+  learned: [number, number][];
+  last_only: [number, number][];
+  model: string;
+}
 
 export interface BuildStats {
   train: number;

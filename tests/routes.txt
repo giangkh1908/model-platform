@@ -35,7 +35,6 @@ GET /api/registry/status
 GET /api/runtimes
 GET /api/settings
 GET /api/status
-GET /api/tts/voices
 PATCH /api/models/{mid}
 POST /api/ask
 POST /api/chat
@@ -55,8 +54,8 @@ POST /api/finetune/params/yaml/dump
 POST /api/finetune/params/yaml/parse
 POST /api/finetune/prompts/{kind}
 POST /api/finetune/prompts/{kind}/{item_id}
+POST /api/finetune/render
 POST /api/finetune/uploads
-POST /api/image
 POST /api/inspect
 POST /api/models
 POST /api/models/{mid}/retry
@@ -66,7 +65,6 @@ POST /api/presence
 POST /api/presence/leave
 POST /api/rerank
 POST /api/stop
-POST /api/tts
 POST /api/wsl/shutdown
 PUT /api/finetune/prompts/{kind}/{item_id}/labels/{label}
 PUT /api/registry/models/{name}/aliases/{alias}

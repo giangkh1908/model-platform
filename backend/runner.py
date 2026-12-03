@@ -10,15 +10,11 @@ from dataclasses import dataclass
 from .config import (
     DECIDER_VENV,
     DEFAULT_OPTIONS,
-    DIFFUSERS_PY,
-    IMAGE_SERVER,
     LLAMA_DIR,
     MODEL_PORTS,
     RUNTIME_BINS,
     RUNTIME_NAMES,
     SERVER_PATTERNS,
-    TTS_SERVER,
-    VIENEU_PY,
     VLLM_BIN,
     model_url,
 )
@@ -113,12 +109,6 @@ def launch_script(m: dict, opt: dict, port: int) -> str:
         return (f"exec env PYTHONUNBUFFERED=1 TRITON_DEFAULT_FP_FUSION=1 {VLLM_BIN} serve {q(target)} "
                 f"--served-model-name {q(served)} --host 127.0.0.1 --port {port} "
                 f"--gpu-memory-utilization {gu} --max-model-len {ctx}{extra}")
-    if rt == "vieneu":
-        return (f"exec env PYTHONUNBUFFERED=1 HF_HUB_CACHE={q(path + '/hf')} {VIENEU_PY} {TTS_SERVER} "
-                f"--name {q(m['id'])} --port {port} --device auto")
-    if rt == "diffusers":
-        return (f"exec env PYTHONUNBUFFERED=1 {DIFFUSERS_PY} {IMAGE_SERVER} --model {q(path)} "
-                f"--name {q(m['id'])} --host 127.0.0.1 --port {port}")
     ctx = int(opt.get("ctx", 8192))
     par = int(opt.get("parallel", 4))
     mode_flag = {"embed": "--embeddings", "rerank": "--reranking"}.get(mode_of(m), "--jinja")

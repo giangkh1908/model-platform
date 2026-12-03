@@ -10,6 +10,7 @@ from ..finetune import datasets as ft_datasets
 from ..finetune import evals as ft_evals
 from ..finetune import jobs as ft_jobs
 from ..finetune import params_yaml as ft_params_yaml
+from ..finetune import render as ft_render
 from ..finetune.gpu_queue import QUEUE as FT_QUEUE
 from ..finetune.prompts import LABELS as FT_PROMPT_LABELS
 from ..finetune.prompts import PROMPT_KINDS as FT_PROMPT_KINDS
@@ -56,6 +57,12 @@ class BuildBody(BaseModel):
     split_seed: int = 42
 
 
+class RenderBody(BaseModel):
+    task: str
+    model: str
+    messages: list[dict]
+
+
 class JobBody(BaseModel):
     name: str = ""
     build_id: str
@@ -94,6 +101,11 @@ class PromptBody(BaseModel):
 def finetune_tasks():
     models = REG.public()
     return {"tasks": [t.public(models) for t in FT_TASKS.values()]}
+
+
+@router.post("/api/finetune/render")
+def finetune_render(body: RenderBody):
+    return ft_render.render_chat(body.task, body.model, body.messages)
 
 
 @router.post("/api/finetune/uploads")

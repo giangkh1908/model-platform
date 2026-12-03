@@ -24,4 +24,6 @@ export const STORAGE_KEYS = {
   chatParams: "chat:params",
   /** Model đích gần nhất ở trang Thử model. */
   playgroundModel: "playground.model",
+  /** Model gốc chọn để xem mẫu chat dưới dạng model nhìn thấy (trang Build). */
+  renderModel: "finetune.renderModel",
 } as const;

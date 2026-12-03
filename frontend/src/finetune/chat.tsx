@@ -1,11 +1,14 @@
 // Giao diện riêng của loại fine-tune "chat_sft" (hội thoại nhiều lượt): cài đặt interface TaskUI (finetune/tasks.ts).
 import { useEffect, useState } from "react";
 import { listPrompts } from "../api/prompts.ts";
-import { Chip } from "../components/ui.tsx";
-import { LIST_POLL_MS } from "../config/app.ts";
+import { listTasks, renderChat } from "../api/finetune.ts";
+import { Chip, Field, Spinner } from "../components/ui.tsx";
+import { LIST_POLL_MS, STORAGE_KEYS } from "../config/app.ts";
+import { loadLocal, saveLocal } from "../lib/browser.ts";
 import { clip } from "../lib/chat.ts";
 import { formatMetric } from "../lib/format.ts";
-import type { BuildRow, BuildSpec, BuildStats, ChatEvalRow, ChatMessage, ChatModelResult, ChatRow, EvalReportData, PromptRef } from "../types/api.ts";
+import { splitByRanges } from "../lib/render.ts";
+import type { BuildRow, BuildSpec, BuildStats, ChatEvalRow, ChatMessage, ChatModelResult, ChatRow, EvalReportData, PromptRef, RenderedChat } from "../types/api.ts";
 import { Tile, useList } from "./common.tsx";
 import { PromptPicker } from "./PromptPicker.tsx";
 import type { BuildSpecFormProps } from "./tasks.ts";
@@ -68,9 +71,93 @@ function isChatRow(row: BuildRow): row is ChatRow {
   return "messages" in row;
 }
 
+type LearnMode = "learned" | "last_only";
+
+function ModelView({ messages }: { messages: ChatMessage[] }) {
+  const { items: tasks } = useList(listTasks, LIST_POLL_MS);
+  const bases = tasks?.find((t) => t.id === "chat_sft")?.base_models ?? [];
+  const saved = loadLocal<string>(STORAGE_KEYS.renderModel, "");
+  const [model, setModel] = useState(saved);
+  const [mode, setMode] = useState<LearnMode>("learned");
+  const [result, setResult] = useState<RenderedChat | null>(null);
+  const [error, setError] = useState("");
+  const [loading, setLoading] = useState(false);
+  const chosen = bases.includes(model) ? model : (bases[0] ?? "");
+  const key = JSON.stringify(messages);
+
+  useEffect(() => {
+    if (!chosen) return undefined;
+    let alive = true;
+    setLoading(true);
+    setError("");
+    renderChat(chosen, JSON.parse(key) as ChatMessage[])
+      .then((r) => alive && setResult(r))
+      .catch((e) => alive && setError(e instanceof Error ? e.message : String(e)))
+      .finally(() => alive && setLoading(false));
+    return () => {
+      alive = false;
+    };
+  }, [chosen, key]);
+
+  if (!tasks) return <Spinner />;
+  if (!bases.length) return <span className="small muted">Chưa có model gốc nào để xem: tải một model chat ở mục Model.</span>;
+
+  function pick(id: string) {
+    setModel(id);
+    saveLocal(STORAGE_KEYS.renderModel, id);
+  }
+
+  return (
+    <div className="stack">
+      <div className="row wrap">
+        <Field label="Model">
+          <select value={chosen} onChange={(e) => pick(e.target.value)}>
+            {bases.map((id) => (
+              <option key={id} value={id}>
+                {id}
+              </option>
+            ))}
+          </select>
+        </Field>
+        <Field label="Train trên">
+          <select value={mode} onChange={(e) => setMode(e.target.value === "last_only" ? "last_only" : "learned")}>
+            <option value="learned">all_assistant</option>
+            <option value="last_only">last_assistant</option>
+          </select>
+        </Field>
+        {loading && <Spinner />}
+      </div>
+      {error && <div className="notice bad">{error}</div>}
+      {result && !error && (
+        <pre className="code render-text">
+          {splitByRanges(result.text, result[mode]).map((seg, i) =>
+            seg.marked ? (
+              <mark key={i} className="learned">
+                {seg.text}
+              </mark>
+            ) : (
+              <span key={i}>{seg.text}</span>
+            ),
+          )}
+        </pre>
+      )}
+      <span className="small muted">Phần tô màu = phần model học (tính loss). Chế độ last_assistant chỉ học đoạn cuối.</span>
+    </div>
+  );
+}
+
 export function ExampleRow({ row }: { row: BuildRow; spec: BuildSpec }) {
+  const [modelView, setModelView] = useState(false);
   if (!isChatRow(row)) return null;
-  return <Convo messages={row.messages} />;
+  return (
+    <div className="stack">
+      <label className="check small">
+        <input type="checkbox" checked={modelView} onChange={(e) => setModelView(e.target.checked)} />
+        Dạng model nhìn thấy
+      </label>
+      {modelView ? <ModelView messages={row.messages} /> : <Convo messages={row.messages} />}
+    </div>
+  );
 }
 
 // ---------------------------------------------------------------- eval
