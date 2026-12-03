@@ -399,3 +399,13 @@ PROMPTS: PromptStore = make_prompt_store()
 
 def ref_title(p: dict) -> str:
     return f"{p['name']}@v{p['version']}"
+
+
+def resolve_ref(kind: str, ref: dict | None) -> dict:
+    """{id, version} hoặc {id, label: dev|prod} -> phiên bản cụ thể, kèm `selected_by` ("v3" hoặc "prod").
+    Dùng chung cho assemble_spec của các loại fine-tune."""
+    if not ref or not ref.get("id"):
+        raise ValueError(f"Chọn {kind}.")
+    p = PROMPTS.get(kind, ref["id"], ref.get("version"), ref.get("label"))
+    p["selected_by"] = ref.get("label") or f"v{p['version']}"
+    return p

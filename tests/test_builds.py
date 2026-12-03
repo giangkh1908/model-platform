@@ -5,14 +5,17 @@ from fastapi.testclient import TestClient
 
 from backend.app import app
 from backend.finetune import builds, datasets, prompts
+from backend.finetune.decider import DeciderTask
 from backend.finetune.store import write_jsonl
+
+TASK = DeciderTask()
 
 
 @pytest.fixture
 def env(tmp_path, monkeypatch):
     store = prompts.LocalPromptStore()
     monkeypatch.setattr(store, "root", tmp_path / "prompts")
-    monkeypatch.setattr(builds, "PROMPTS", store)
+    monkeypatch.setattr(prompts, "PROMPTS", store)
     monkeypatch.setattr(builds.BUILDS, "root", tmp_path / "builds")
     monkeypatch.setattr(datasets.DATASETS, "root", tmp_path / "datasets")
 
@@ -43,14 +46,14 @@ def body(**extra):
 
 
 def test_spec_resolves_versions_and_labels(env):
-    spec = builds.assemble_spec(body())
+    spec = TASK.assemble_spec(body())
     assert spec["system"] == {"name": "cskh", "version": 1, "selected_by": "v1", "text": "Bạn là CSKH.",
                               "intent_question": "Khách cần gì?"}
     thanh_toan = spec["intents"][0]
     assert (thanh_toan["key"], thanh_toan["version"], thanh_toan["selected_by"], thanh_toan["policy"]) == (
         "thanh_toan", 1, "prod", "lỗi chuyển khoản")
     assert spec["gates"][0]["question"] == "Có dấu hiệu lừa đảo không?"
-    assert builds.spec_title(spec) == {"system": "cskh@v1", "intents": "thanh_toan@v1, van_chuyen@v1",
+    assert TASK.spec_title(spec) == {"system": "cskh@v1", "intents": "thanh_toan@v1, van_chuyen@v1",
                                        "gates": "lua_dao@v1"}
 
 
@@ -96,3 +99,22 @@ def test_preview_api(env):
     data = res.json()
     assert data["spec_title"]["gates"] == "lua_dao@v1"
     assert len(data["examples"]) == 3 and "gates" in data["examples"][0]
+
+
+def test_dataset_create_records_data_format(env, monkeypatch):
+    upload = {"name": "d.csv", "format": "csv", "rows": [{"t": "chuyển khoản lỗi", "l": "thanh_toan"}]}
+    monkeypatch.setattr(datasets, "load_upload", lambda upload_id: upload)
+    base = {"task": "decider", "source": "sft", "name": "d", "upload_id": "u", "mapping": {"input": "t", "intent": "l"}}
+    meta = datasets.create({**base, "data_format": "decider_columns"})
+    assert meta["data_format"] == "decider_columns" and meta["rows"] == 1
+    assert datasets.create({**base, "name": "d2"})["data_format"] == "decider_columns"  # thiếu = định dạng đầu tiên
+    with pytest.raises(ValueError, match="không nhận định dạng"):
+        datasets.create({**base, "data_format": "nope"})
+
+
+def test_build_stats_keep_decider_gates_at_top_level(env):
+    meta = builds.create(body())
+    assert {"before", "total", "train", "val", "max_chars", "avg_chars", "gates"} <= set(meta["stats"])
+    assert meta["manifest"]["spec_title"] == {"system": "cskh@v1", "intents": "thanh_toan@v1, van_chuyen@v1",
+                                              "gates": "lua_dao@v1"}
+    assert set(meta["refs"]) == {"system", "intents", "gates", "datasets", "eval_datasets"}

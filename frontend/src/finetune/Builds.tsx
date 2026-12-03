@@ -1,16 +1,17 @@
-// Build dataset (manifest): một bộ quyết định (1 system + các intent + các gate, mỗi prompt theo phiên bản hoặc nhãn
-// dev / prod) + các dataset SFT (train) và Eval (val / chấm). Mỗi câu của dataset thành một dòng "như thật": câu người
-// dùng, lịch sử, nhãn intent, nhãn từng gate. Ghép thành prompt của model là việc của runtime.
+// Build dataset (manifest): cấu hình riêng của loại (vd. decider: system + intent + gate; chat_sft: system chung tuỳ chọn, mỗi prompt
+// theo phiên bản hoặc nhãn dev / prod) + các dataset SFT (train) và Eval (val / chấm). Mỗi câu của dataset thành một dòng "như thật"
+// gửi runtime. Phần riêng của loại nằm trong TaskUI (tasks.ts); file này chỉ lo phần chung.
 import { useEffect, useState } from "react";
-import { CopyPlus, Hammer, Play, Plus, Trash2, X } from "lucide-react";
+import { CopyPlus, Hammer, Play, Trash2 } from "lucide-react";
 import * as ft from "../api/finetune.ts";
-import { listPrompts } from "../api/prompts.ts";
-import { Card, Chip, Field, Spinner } from "../components/ui.tsx";
-import { LIST_POLL_MS, PROMPT_LABELS } from "../config/app.ts";
+import { Card, Chip, Field, Segmented, Spinner } from "../components/ui.tsx";
+import { LIST_POLL_MS } from "../config/app.ts";
 import { formatTime, percent } from "../lib/format.ts";
+import { specEntries } from "../lib/spec.ts";
 import { useApp } from "../store.tsx";
-import type { Build, BuildBody, BuildPreview, BuildRow, BuildStats, Dataset, PromptRef, PromptSummary, Spec, SpecTitle, Task } from "../types/api.ts";
-import { LabelTable, NEW, SideList, Tile, useList, useSelected, type LabelRow } from "./common.tsx";
+import type { Build, BuildBody, BuildPreview, BuildRow, BuildSpec, BuildStats, Dataset, SpecTitle, Task } from "../types/api.ts";
+import { NEW, SideList, Tile, useList, useSelected } from "./common.tsx";
+import { taskUiOf, type BuildSpecState } from "./tasks.ts";
 
 const VAL_MIN = 5;
 const VAL_MAX = 30;
@@ -20,106 +21,6 @@ const PREVIEW_DEBOUNCE_MS = 400;
 
 export function buildTitle(b: Pick<Build, "name" | "version">): string {
   return `${b.name} v${b.version}`;
-}
-
-/** Giá trị của ô phiên bản: "" = mới nhất, "label:prod" = theo nhãn, "3" = v3. */
-function refValue(ref: PromptRef | null): string {
-  if (ref?.label) return `label:${ref.label}`;
-  if (ref?.version) return String(ref.version);
-  return "";
-}
-
-function refFromValue(id: string, value: string): PromptRef {
-  if (value.startsWith("label:")) return { id, label: value.slice(6) as PromptRef["label"] };
-  if (value) return { id, version: Number(value) };
-  return { id };
-}
-
-interface PickerProps {
-  items: PromptSummary[];
-  value: PromptRef | null;
-  onChange: (ref: PromptRef | null) => void;
-  placeholder: string;
-  exclude?: string[];
-}
-
-/** Chọn một prompt và phiên bản (mới nhất / theo nhãn dev, prod / số cụ thể). */
-function PromptPicker({ items, value, onChange, placeholder, exclude = [] }: PickerProps) {
-  const item = items.find((p) => p.id === value?.id);
-  return (
-    <div className="input-row">
-      <select value={value?.id ?? ""} onChange={(e) => onChange(e.target.value ? { id: e.target.value } : null)}>
-        <option value="">{placeholder}</option>
-        {items
-          .filter((p) => p.id === value?.id || !exclude.includes(p.id))
-          .map((p) => (
-            <option key={p.id} value={p.id}>
-              {p.name}
-            </option>
-          ))}
-      </select>
-      <select className="auto" value={refValue(value)} disabled={!item} onChange={(e) => item && onChange(refFromValue(item.id, e.target.value))}>
-        <option value="">{item ? `mới nhất (v${item.latest})` : "phiên bản"}</option>
-        {item &&
-          [...PROMPT_LABELS]
-            .reverse()
-            .filter((label) => item.labels[label])
-            .map((label) => (
-              <option key={label} value={`label:${label}`}>
-                nhãn {label} (v{item.labels[label]})
-              </option>
-            ))}
-        {(item?.versions ?? []).map((v) => (
-          <option key={v.version} value={v.version}>
-            v{v.version}
-          </option>
-        ))}
-      </select>
-    </div>
-  );
-}
-
-interface PromptListProps {
-  items: PromptSummary[];
-  refs: (PromptRef | null)[];
-  onChange: (refs: (PromptRef | null)[]) => void;
-  addLabel: string;
-  emptyText: string;
-}
-
-/** Danh sách prompt (intent hoặc gate) đã chọn, thêm / bỏ từng cái. */
-function PromptList({ items, refs, onChange, addLabel, emptyText }: PromptListProps) {
-  const chosen = refs.flatMap((r) => (r ? [r.id] : []));
-  function set(i: number, ref: PromptRef | null) {
-    onChange(refs.map((r, j) => (j === i ? ref : r)));
-  }
-  function chooseAll() {
-    const rest = items.filter((p) => !chosen.includes(p.id)).map((p): PromptRef => ({ id: p.id }));
-    onChange([...refs.filter((r): r is PromptRef => r !== null), ...rest]);
-  }
-  return (
-    <div className="stack">
-      {refs.length === 0 && <span className="small muted">{emptyText}</span>}
-      {refs.map((r, i) => (
-        <div key={i} className="row">
-          <PromptPicker items={items} value={r} placeholder="-- chọn --" exclude={chosen} onChange={(ref) => set(i, ref)} />
-          <button type="button" className="icon-btn" title="Bỏ" onClick={() => onChange(refs.filter((_, j) => j !== i))}>
-            <X size={14} />
-          </button>
-        </div>
-      ))}
-      <div className="row wrap">
-        <button type="button" className="btn sm" onClick={() => onChange([...refs, null])}>
-          <Plus size={14} /> {addLabel}
-        </button>
-        {items.length > chosen.length && (
-          <button type="button" className="btn sm ghost" onClick={chooseAll}>
-            Chọn tất cả
-          </button>
-        )}
-      </div>
-    </div>
-  );
 }
 
 function DatasetChecks({ datasets, selected, onChange, emptyText }: { datasets: Dataset[]; selected: string[]; onChange: (ids: string[]) => void; emptyText: string }) {
@@ -139,55 +40,21 @@ function DatasetChecks({ datasets, selected, onChange, emptyText }: { datasets: 
   );
 }
 
-function BuildStatsView({ stats }: { stats: BuildStats }) {
-  const warnings: string[] = [];
-  if (stats.conflicts) warnings.push(`${stats.conflicts} câu giống nhau nhưng khác nhãn intent: nên kiểm tra lại nhãn.`);
-  if (stats.leaked) warnings.push(`${stats.leaked} câu eval có câu y hệt trong phần train: điểm eval sẽ bị thổi phồng.`);
-  const missing = stats.missing_in_val.filter((k) => k);
-  if (missing.length) warnings.push(`${missing.length} intent không có câu nào trong val: ${missing.join(", ")}.`);
-  if (stats.dropped_no_label) warnings.push(`${stats.dropped_no_label} câu bị bỏ vì không còn nhãn nào thuộc các intent / gate đã chọn.`);
-  const intents: LabelRow[] = stats.strata.filter((s) => s.key);
+function BuildStatsView({ stats, taskId }: { stats: BuildStats; taskId: string }) {
+  const ui = taskUiOf(taskId);
   const valSub = stats.val_from === "eval" ? "từ dataset Eval" : `ngẫu nhiên ${percent(stats.val_fraction_actual)}`;
   return (
     <div className="stack">
       <div className="tiles">
-        <Tile label="Train" value={stats.train} sub="câu người dùng" />
+        <Tile label="Train" value={stats.train} sub="mẫu" />
         <Tile label="Val" value={stats.val} sub={valSub} />
-        <Tile label="Câu trùng đã bỏ" value={stats.removed_duplicates} />
-        <Tile label="Câu dài nhất" value={`${stats.max_chars}`} sub={`ký tự · trung bình ${stats.avg_chars}`} />
+        <Tile label="Mẫu trùng đã bỏ" value={stats.removed_duplicates} />
+        <Tile label="Mẫu dài nhất" value={`${stats.max_chars}`} sub={`ký tự · trung bình ${stats.avg_chars}`} />
       </div>
-      {warnings.map((w) => (
-        <div key={w} className="notice warn">
-          {w}
-        </div>
-      ))}
-      {intents.length > 0 && (
-        <details>
-          <summary className="small muted">Phân bố {intents.length} intent giữa train và val</summary>
-          <LabelTable
-            rows={intents}
-            columns={[
-              ["total", "Tổng"],
-              ["train", "Train"],
-              ["val", "Val"],
-            ]}
-          />
-        </details>
+      {stats.leaked > 0 && (
+        <div className="notice warn">{stats.leaked} mẫu eval có mẫu y hệt trong phần train: điểm eval sẽ bị thổi phồng.</div>
       )}
-      {stats.gates.length > 0 && (
-        <details>
-          <summary className="small muted">Số câu dính / không dính từng gate</summary>
-          <LabelTable
-            rows={stats.gates}
-            columns={[
-              ["train_true", "Train dính"],
-              ["train_false", "Train không"],
-              ["val_true", "Val dính"],
-              ["val_false", "Val không"],
-            ]}
-          />
-        </details>
-      )}
+      {ui && <ui.BuildStatsExtra stats={stats} />}
     </div>
   );
 }
@@ -204,42 +71,28 @@ function ChipLine({ title, refs }: { title: string; refs: string }) {
   );
 }
 
-function SpecView({ title }: { title: SpecTitle }) {
+export function SpecView({ title }: { title: SpecTitle }) {
   return (
     <div className="stack small">
-      <ChipLine title="System" refs={title.system} />
-      <ChipLine title="Intent" refs={title.intents} />
-      <ChipLine title="Gate" refs={title.gates} />
+      {specEntries(title).map(([label, refs]) => (
+        <ChipLine key={label} title={label} refs={refs} />
+      ))}
     </div>
   );
 }
 
-/** Đúng thứ serving sẽ hỏi (câu, lịch sử, các câu hỏi theo spec) cộng đáp án. */
-function requestOf(row: BuildRow, spec: Spec) {
-  const questions: Record<string, string | string[]> = {};
-  if (spec.intents.length) questions.intent = spec.intents.map((x) => x.key);
-  for (const g of spec.gates) questions[`gate_${g.key}`] = "có / không";
-  const labels: Record<string, string | boolean | null> = { intent: row.intent };
-  for (const [key, value] of Object.entries(row.gates)) labels[`gate_${key}`] = value;
-  return { input: row.input, history: row.history || undefined, questions, labels };
-}
-
 /** Vài dòng "như thật" gửi runtime. */
-function Examples({ examples, spec }: { examples: BuildRow[]; spec: Spec }) {
-  if (!examples.length) return null;
+function Examples({ examples, spec, taskId }: { examples: BuildRow[]; spec: BuildSpec; taskId: string }) {
+  const ui = taskUiOf(taskId);
+  if (!ui || !examples.length) return null;
   return (
     <details>
       <summary className="small muted">Xem {examples.length} dòng gửi runtime</summary>
       <div className="stack">
         {examples.map((e, i) => (
-          <pre key={i} className="code">
-            {JSON.stringify(requestOf(e, spec), null, 2)}
-          </pre>
+          <ui.ExampleRow key={i} row={e} spec={spec} />
         ))}
-        <span className="small muted">
-          Runtime ghép: system + policy các intent + policy các gate + câu người dùng thành state (phần dùng chung đặt đầu để serving cache được), câu
-          hỏi intent chỉ ghi tên, mỗi gate một câu có/không.
-        </span>
+        {ui.examplesNote && <span className="small muted">{ui.examplesNote}</span>}
       </div>
     </details>
   );
@@ -276,10 +129,6 @@ function versionHint(name: string, sameName: Build[], nextVersion: number): stri
   return `Đã có ${sameName.length} phiên bản: sẽ tạo "${trimmed} v${nextVersion}".`;
 }
 
-function definedRefs(refs: (PromptRef | null)[]): PromptRef[] {
-  return refs.filter((r): r is PromptRef => r !== null);
-}
-
 interface NewBuildProps {
   tasks: Task[];
   builds: Build[];
@@ -291,29 +140,21 @@ interface NewBuildProps {
 function NewBuild({ tasks, builds, draft, onCreated }: NewBuildProps) {
   const { busy, run } = useApp();
   const { items: datasets } = useList(ft.listDatasets, LIST_POLL_MS);
-  const { items: systems } = useList(() => listPrompts("system"), LIST_POLL_MS);
-  const { items: intentItems } = useList(() => listPrompts("intent"), LIST_POLL_MS);
-  const { items: gateItems } = useList(() => listPrompts("gate"), LIST_POLL_MS);
-  const taskId = draft?.task ?? tasks[0].id;
-  const refs = draft?.refs;
+  const [taskId, setTaskId] = useState(draft?.task ?? tasks[0].id);
+  const ui = taskUiOf(taskId);
+  const refs = draft?.task === taskId ? draft.refs : undefined;
   const [name, setName] = useState(draft?.name ?? "");
   const [note, setNote] = useState("");
-  const [system, setSystem] = useState<PromptRef | null>(refs?.system ?? null);
-  const [intents, setIntents] = useState<(PromptRef | null)[]>(refs?.intents ?? []);
-  const [gates, setGates] = useState<(PromptRef | null)[]>(refs?.gates ?? []);
+  const [spec, setSpec] = useState<BuildSpecState | null>(null);
   const [trainSets, setTrainSets] = useState<string[]>(refs?.datasets ?? []);
   const [evalSets, setEvalSets] = useState<string[]>(refs?.eval_datasets ?? []);
   const [dedupe, setDedupe] = useState(draft ? draft.dedupe : true);
   const [valPercent, setValPercent] = useState(draft?.val_percent ?? VAL_DEFAULT);
 
-  const chosenIntents = definedRefs(intents);
-  const chosenGates = definedRefs(gates);
-  const ready = Boolean(system?.id) && (chosenIntents.length > 0 || chosenGates.length > 0) && trainSets.length > 0;
+  const ready = Boolean(spec) && !spec?.problem && trainSets.length > 0;
   const body: BuildBody = {
+    ...spec?.body,
     task: taskId,
-    system,
-    intents: chosenIntents,
-    gates: chosenGates,
     datasets: trainSets,
     eval_datasets: evalSets,
     dedupe,
@@ -321,7 +162,14 @@ function NewBuild({ tasks, builds, draft, onCreated }: NewBuildProps) {
     split_seed: SPLIT_SEED,
   };
   const { result, error } = usePreview(body, ready);
-  if (!datasets || !systems || !intentItems || !gateItems) return <Card title="Đang tải…" />;
+  if (!datasets || !ui) return <Card title="Đang tải…" />;
+
+  function selectTask(id: string) {
+    setTaskId(id);
+    setSpec(null);
+    setTrainSets([]);
+    setEvalSets([]);
+  }
 
   const ofTask = datasets.filter((d) => d.task === taskId);
   const sameName = builds.filter((b) => b.task === taskId && b.name.toLowerCase() === name.trim().toLowerCase());
@@ -329,8 +177,8 @@ function NewBuild({ tasks, builds, draft, onCreated }: NewBuildProps) {
 
   let problem = "";
   if (!name.trim()) problem = "Đặt tên cho build.";
-  else if (!system?.id) problem = "Chọn system.";
-  else if (!chosenIntents.length && !chosenGates.length) problem = "Chọn ít nhất một intent hoặc một gate.";
+  else if (!spec) problem = "Đang tải…";
+  else if (spec.problem) problem = spec.problem;
   else if (!trainSets.length) problem = "Chọn ít nhất một dataset SFT.";
   else if (error) problem = error;
   else if (!result) problem = "Đang ghép thử…";
@@ -341,11 +189,14 @@ function NewBuild({ tasks, builds, draft, onCreated }: NewBuildProps) {
   }
 
   return (
-    <Card title={draft ? `Phiên bản mới của "${draft.name}"` : "Build mới"}>
-      <p className="small muted">
-        Một bộ quyết định = 1 system + các intent (chọn một) + các gate (có/không). Mỗi prompt chọn theo phiên bản, hoặc theo nhãn dev / prod để lấy
-        phiên bản đang mang nhãn đó; build ghi lại số phiên bản cụ thể đã dùng.
-      </p>
+    <Card
+      title={draft ? `Phiên bản mới của "${draft.name}"` : "Build mới"}
+      actions={
+        tasks.length > 1 &&
+        !draft && <Segmented value={taskId} onChange={selectTask} options={tasks.map((t) => ({ id: t.id, label: t.name }))} />
+      }
+    >
+      <p className="small muted">{ui.buildIntro}</p>
       <div className="form-grid">
         <Field label="Tên build" hint={versionHint(name, sameName, nextVersion)}>
           <input value={name} maxLength={60} placeholder="vd. cskh" onChange={(e) => setName(e.target.value)} />
@@ -355,24 +206,16 @@ function NewBuild({ tasks, builds, draft, onCreated }: NewBuildProps) {
         </Field>
       </div>
 
-      <div className="subhead">1. System</div>
-      {systems.length === 0 && <span className="small muted">Chưa có system: tạo ở mục Prompt.</span>}
-      <PromptPicker items={systems} value={system} placeholder="-- System --" onChange={setSystem} />
+      <ui.BuildSpecForm key={taskId} initial={refs} onChange={setSpec} />
 
-      <div className="subhead">2. Intent (chọn một trong số này)</div>
-      <PromptList items={intentItems} refs={intents} onChange={setIntents} addLabel="Thêm intent" emptyText="Không có: chỉ train gate." />
-
-      <div className="subhead">3. Gate (mỗi gate một câu có/không)</div>
-      <PromptList items={gateItems} refs={gates} onChange={setGates} addLabel="Thêm gate" emptyText="Không có: chỉ train intent." />
-
-      <div className="subhead">4. Dataset SFT (train)</div>
+      <div className="subhead">Dataset SFT (train)</div>
       <DatasetChecks datasets={ofTask.filter((d) => d.source === "sft")} selected={trainSets} onChange={setTrainSets} emptyText="Chưa có dataset SFT." />
       <label className="check">
         <input type="checkbox" checked={dedupe} onChange={(e) => setDedupe(e.target.checked)} />
-        Bỏ câu trùng y hệt (giữ một bản)
+        Bỏ mẫu trùng y hệt (giữ một bản)
       </label>
 
-      <div className="subhead">5. Dataset Eval (không bắt buộc)</div>
+      <div className="subhead">Dataset Eval (không bắt buộc)</div>
       <p className="small muted">Có dataset Eval thì nó làm val khi train và tự được chấm sau khi train. Không có thì chia val ngẫu nhiên từ phần train.</p>
       <DatasetChecks
         datasets={ofTask.filter((d) => d.source === "eval")}
@@ -396,8 +239,8 @@ function NewBuild({ tasks, builds, draft, onCreated }: NewBuildProps) {
       )}
       {error && <div className="notice bad">{error}</div>}
       {result && <SpecView title={result.spec_title} />}
-      {result && <BuildStatsView stats={result} />}
-      {result && <Examples examples={result.examples} spec={result.spec} />}
+      {result && <BuildStatsView stats={result} taskId={taskId} />}
+      {result && <Examples examples={result.examples} spec={result.spec} taskId={taskId} />}
 
       <div className="row wrap submit-row">
         <button type="button" className="btn primary" disabled={busy || Boolean(problem)} onClick={submit}>
@@ -477,8 +320,8 @@ function BuildDetail({ id, onDeleted, onTrain, onNewVersion }: DetailProps) {
       <SpecView title={b.manifest.spec_title} />
       <DatasetList title="Train" list={b.manifest.datasets} />
       <DatasetList title="Eval" list={b.manifest.eval_datasets} />
-      <BuildStatsView stats={b.stats} />
-      <Examples examples={data.examples} spec={b.task_config} />
+      <BuildStatsView stats={b.stats} taskId={b.task} />
+      <Examples examples={data.examples} spec={b.task_config} taskId={b.task} />
     </Card>
   );
 }

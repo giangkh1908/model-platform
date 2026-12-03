@@ -6,6 +6,7 @@ import * as ft from "../api/finetune.ts";
 import { Card, Chip, Field, Segmented } from "../components/ui.tsx";
 import { LIST_POLL_MS } from "../config/app.ts";
 import { formatTime } from "../lib/format.ts";
+import { specEntries } from "../lib/spec.ts";
 import { useApp } from "../store.tsx";
 import type { Build, Param, ParamValues, Task } from "../types/api.ts";
 import { buildTitle } from "./Builds.tsx";
@@ -25,6 +26,19 @@ function ParamInput({ spec, value, onChange }: { spec: Param; value: ParamValue;
         <input type="checkbox" checked={Boolean(value)} onChange={(e) => onChange(e.target.checked)} />
         {spec.label}
       </label>
+    );
+  }
+  if (spec.kind === "select") {
+    return (
+      <Field label={spec.label} hint={spec.hint}>
+        <select value={String(value)} onChange={(e) => onChange(e.target.value)}>
+          {spec.choices.map((c) => (
+            <option key={c} value={c}>
+              {c}
+            </option>
+          ))}
+        </select>
+      </Field>
     );
   }
   return (
@@ -150,6 +164,7 @@ function JobForm({ task, build, builds, setBuildId, onCreated }: JobFormProps) {
     if (result) onCreated(result.id);
   }
 
+  const specNote = build ? specEntries(build.manifest.spec_title).map(([label, refs]) => `${label} ${refs}`).join(" · ") : "";
   let buildHint = "Tạo ở mục Build dataset.";
   if (build) buildHint = `${build.stats.train} câu train · ${build.stats.val} câu val`;
 
@@ -181,9 +196,7 @@ function JobForm({ task, build, builds, setBuildId, onCreated }: JobFormProps) {
       </div>
       {build && (
         <div className="notice small">
-          Bộ quyết định từ build: system <b>{build.manifest.spec_title.system}</b>
-          {build.manifest.spec_title.intents ? ` · intent ${build.manifest.spec_title.intents}` : ""}
-          {build.manifest.spec_title.gates ? ` · gate ${build.manifest.spec_title.gates}` : ""}
+          Cấu hình từ build: {specNote || "không có prompt riêng"}
           {build.has_eval ? " · có phần eval: train xong tự eval so với model gốc." : ""}
         </div>
       )}

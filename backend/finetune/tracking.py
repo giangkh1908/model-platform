@@ -60,7 +60,7 @@ def prompt_tags(build: dict | None) -> dict:
     """Phiên bản prompt đã dùng: prompt.system / prompt.intents / prompt.gates dạng "<tên>@v<N>"."""
     if not build:
         return {}
-    titles = builds.spec_title(build["task_config"])
+    titles = task_of(build["task"]).spec_title(build["task_config"])
     return {f"prompt.{key}": value for key, value in titles.items() if value}
 
 
@@ -209,6 +209,10 @@ def on_start(meta: dict) -> None:
     """Job bắt đầu train: mở run và bắt đầu đẩy chỉ số. Lỗi thì job vẫn chạy, cuối job sẽ ghi trọn một lần."""
     if not REGISTRY.enabled:
         return
+    # MLflow tắt thì MlflowClient thử lại nhiều phút, giữ job đứng ở hàng đợi; hỏi /health (3 giây) trước.
+    if not REGISTRY.status()["online"]:
+        LOG.add(f"=== Job {meta['id']}: MLflow đang tắt, train không ghi MLflow; bấm \"Ghi lên MLflow\" ở trang job để ghi bù. ===")
+        return
     try:
         run = REGISTRY.start_run(meta["name"], params_of(meta), tags_of(meta))
     except Exception as e:
@@ -235,6 +239,9 @@ def on_finish(meta: dict, state: str) -> None:
     if not REGISTRY.enabled:
         return
     live = LIVE.pop(meta["id"], None)
+    if not REGISTRY.status()["online"]:
+        LOG.add(f"=== Job {meta['id']}: MLflow đang tắt, chưa ghi được. Bấm \"Ghi lên MLflow\" ở trang job để ghi bù. ===")
+        return
     try:
         if live:
             _close_live(live, state)

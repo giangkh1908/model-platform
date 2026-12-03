@@ -5,6 +5,7 @@ import { Download, Upload } from "lucide-react";
 import { uploadFile } from "../api/finetune.ts";
 import { Chip, Field, Segmented, Spinner } from "../components/ui.tsx";
 import { downloadText } from "../lib/browser.ts";
+import { clip } from "../lib/chat.ts";
 import { useApp } from "../store.tsx";
 import type { Field as TaskField, Upload as UploadInfo } from "../types/api.ts";
 
@@ -16,6 +17,9 @@ const COLUMN_GUESSES: Record<string, string[]> = {
   intent: ["intent", "label", "class", "category", "nhan", "nhãn", "loai", "loại"],
   gates: ["gate", "gates", "flags", "co"],
   history: ["history", "context", "lich_su", "lịch sử"],
+  prompt: ["prompt", "question", "instruction", "query", "cau_hoi", "câu hỏi", "hoi", "hỏi"],
+  response: ["response", "answer", "output", "reply", "completion", "cau_tra_loi", "câu trả lời", "dap_an", "đáp án"],
+  system: ["system", "system_prompt"],
 };
 
 /** File đã tải lên + cột ứng với từng trường của loại fine-tune. */
@@ -24,7 +28,7 @@ export interface DataFileValue {
   mapping: Record<string, string>;
 }
 
-function guessMapping(fields: TaskField[], columns: string[]): Record<string, string> {
+export function guessMapping(fields: TaskField[], columns: string[]): Record<string, string> {
   const mapping: Record<string, string> = {};
   for (const field of fields) {
     const names = [field.key, ...(COLUMN_GUESSES[field.key] ?? [])];
@@ -34,15 +38,23 @@ function guessMapping(fields: TaskField[], columns: string[]): Record<string, st
   return mapping;
 }
 
+const OBJECT_CELL_CHARS = 200;
+
 function cell(value: unknown): string {
   if (value == null) return "";
-  if (typeof value === "object") return JSON.stringify(value);
+  if (typeof value === "object") return clip(JSON.stringify(value), OBJECT_CELL_CHARS);
   return String(value);
+}
+
+// CSV xuất ra đủ nội dung, không cắt.
+function fullCell(value: unknown): string {
+  if (value != null && typeof value === "object") return JSON.stringify(value);
+  return cell(value);
 }
 
 function toCsv(rows: Record<string, unknown>[]): string {
   const columns = Object.keys(rows[0]);
-  const quote = (v: unknown) => `"${cell(v).replaceAll('"', '""')}"`;
+  const quote = (v: unknown) => `"${fullCell(v).replaceAll('"', '""')}"`;
   return [columns.join(","), ...rows.map((r) => columns.map((c) => quote(r[c])).join(","))].join("\n");
 }
 
@@ -60,7 +72,7 @@ export function FormatExample({ rows }: { rows: Record<string, unknown>[] }) {
 
   return (
     <details>
-      <summary className="small muted">Xem định dạng file cần chuẩn bị</summary>
+      <summary className="small muted">Xem ví dụ file cần chuẩn bị</summary>
       <div className="stack" style={{ marginTop: 8 }}>
         <div className="row between wrap">
           <Segmented
@@ -77,7 +89,7 @@ export function FormatExample({ rows }: { rows: Record<string, unknown>[] }) {
           </button>
         </div>
         <pre className="code">{text}</pre>
-        <span className="small muted">Tên cột không bắt buộc giống mẫu: sau khi chọn file sẽ chọn cột tương ứng.</span>
+        <span className="small muted">Nếu định dạng cần chọn cột thì tên cột không bắt buộc giống mẫu: sau khi chọn file sẽ chọn cột tương ứng.</span>
       </div>
     </details>
   );
@@ -161,20 +173,22 @@ export default function DataFile({ fields, value, onChange, label = "Chọn file
       </div>
       {upload && (
         <>
-          <div className="form-grid">
-            {fields.map((f) => (
-              <Field key={f.key} label={`Cột "${f.label}"${f.required ? "" : " (không bắt buộc)"}`} hint={f.hint}>
-                <select value={value.mapping[f.key] || ""} onChange={(e) => setColumn(f.key, e.target.value)}>
-                  <option value="">{f.required ? "-- Chọn cột --" : "(không dùng)"}</option>
-                  {upload.columns.map((c) => (
-                    <option key={c} value={c}>
-                      {c}
-                    </option>
-                  ))}
-                </select>
-              </Field>
-            ))}
-          </div>
+          {fields.length > 0 && (
+            <div className="form-grid">
+              {fields.map((f) => (
+                <Field key={f.key} label={`Cột "${f.label}"${f.required ? "" : " (không bắt buộc)"}`} hint={f.hint}>
+                  <select value={value.mapping[f.key] || ""} onChange={(e) => setColumn(f.key, e.target.value)}>
+                    <option value="">{f.required ? "-- Chọn cột --" : "(không dùng)"}</option>
+                    {upload.columns.map((c) => (
+                      <option key={c} value={c}>
+                        {c}
+                      </option>
+                    ))}
+                  </select>
+                </Field>
+              ))}
+            </div>
+          )}
           <PreviewTable columns={upload.columns} rows={upload.preview} />
         </>
       )}

@@ -12,6 +12,8 @@ Web local để tải, bật/tắt và thử các model AI chạy trong WSL (GPU
 - Bí mật (vd. `HF_TOKEN`) để trong `.env` ở gốc project, nạp trong `backend/config.py`; biến Windows được ưu tiên; mẫu ở `.env.example`.
 - Phạm vi: repo này chỉ lo finetune, thử model và eval. Thuật toán finetune nằm ở `runtime/finetune/` (chạy trong WSL, `FINETUNE_RUN` trong `backend/config.py`; giao tiếp với backend chỉ qua runtime protocol trong `docs/runtime-protocol.md`, không import chéo; kỹ thuật mới = lớp con `Technique` trong `runtime/finetune/finetune_runtime/techniques/`; import nặng như torch đặt trong hàm, tương thích Python 3.10; đổi ý nghĩa trường protocol thì tăng `PROTOCOL_VERSION` ở `finetune_runtime/protocol.py`, `backend/finetune/connector.py` và doc); phục vụ người dùng (endpoint, RAG, Langfuse) thuộc repo `serving-platform`, không làm ở đây.
 
+- Fine-tune chia 3 trục, mỗi trục một interface: định dạng dữ liệu (`DataFormat`, `backend/finetune/formats.py`: file → mẫu chuẩn như `chat`), mục tiêu train (`FinetuneTask` backend + `Technique` runtime + `TaskUI` frontend; hiện có `decider`, `chat_sft`), cách sửa trọng số (tham số `method` lora / qlora, helper `runtime/finetune/finetune_runtime/lora.py`). Thêm biến thể = thêm một lớp ở đúng trục, không sửa phần chung.
+
 ## Quy tắc code (theo plugin code-simplifier)
 
 - Không đổi hành vi khi dọn code.

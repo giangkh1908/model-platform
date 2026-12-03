@@ -99,6 +99,49 @@ loại fine-tune (vd. decider: `strands-decider serve`).
 - `report.json`: báo cáo do loại fine-tune tự định nghĩa, giao diện của loại đó biết cách vẽ
   (vd. decider: chỉ số từng model và kết quả từng câu).
 
+## Loại `chat_sft` (LoRA / QLoRA cho model chat)
+
+Runtime: `finetune_runtime/techniques/chat_sft.py` (transformers + peft + bitsandbytes, vòng train chung, không dùng Trainer / trl).
+
+- Dòng `train.jsonl` / `val.jsonl` / `golden.jsonl`: `{"messages": [{"role": "system"|"user"|"assistant", "content": str}, ...], "dataset": str}`;
+  system tuỳ chọn ở đầu, user / assistant xen kẽ, kết thúc bằng assistant. System chung của build đã được chèn sẵn vào `messages`.
+- `task_config`: `{"system": {"name", "version", "selected_by", "text"} | null}`, chỉ để ghi lại, runtime không ghép thêm gì.
+- Runtime render cả hội thoại một lần bằng chat template của chính model, tìm content từng lượt assistant trong chuỗi
+  (theo offset ký tự) và chỉ tính loss trên các token đó cộng token kết thúc lượt (vd. `<|im_end|>`). Không phụ thuộc
+  việc template đổi phần lượt cũ (vd. Qwen3 bỏ `<think>`). Không tìm thấy content thì báo lỗi rõ ràng.
+  Khi sinh lúc chấm golden, runtime truyền `enable_thinking=False` cho template.
+- Tham số riêng (ngoài tham số chung):
+
+  | key | giá trị | ghi chú |
+  | --- | --- | --- |
+  | `method` | `lora` (mặc định) \| `qlora` | lora: bf16; qlora: model gốc 4-bit nf4, double quant, tính bf16 (cần bitsandbytes) |
+  | `lora_r`, `lora_alpha`, `lora_dropout` | 16, 32, 0.05 | |
+  | `target_modules` | `all_linear` \| `attention` | `attention` = q/k/v/o_proj |
+  | `max_length` | 2048 | token; mẫu dài hơn bị cắt, mẫu không còn token nào để học thì bỏ |
+  | `train_on` | `all_assistant` \| `last_assistant` | |
+  | `eval_batch_size` | 8 | |
+  | `max_new_tokens` | 512 | độ dài sinh khi chấm golden |
+
+- Chỉ số: dòng `eval` có `loss` (CE trung bình theo token được học) và `ppl = exp(loss)`; dòng `final` có `n_truncated`
+  (số mẫu bị cắt vì `max_length`) và `n_dropped` (số mẫu bỏ vì không còn gì để học).
+- Checkpoint (`output_dir`): thư mục adapter PEFT (`adapter_config.json`, `adapter_model.safetensors`), tokenizer và
+  `chat_sft_info.json` (`method`, `base_path`, `max_length`, `train_on`, `eval_batch_size`, `max_new_tokens`, `lora`).
+  Không gộp vào trọng số; chạy bằng vLLM `--enable-lora` trên model gốc.
+- Eval: `eval.json` không mang tham số train, nên runtime lấy `method` và `max_new_tokens` từ `chat_sft_info.json` của adapter
+  đầu tiên (model gốc nạp cùng cách để so công bằng; không có adapter thì `lora` / 512). Sinh greedy từ
+  `apply_chat_template(prompt, add_generation_prompt=True)`. `report.json`:
+
+```json
+{"task": "chat_sft",
+ "models": [{"key", "name", "kind": "base" | "adapter", "leaked",
+             "summary": {"rouge_l": 0.42, "exact": 0.1, "avg_words": 37.5, "n": 50}}],
+ "rows": [{"prompt": [{"role", "content"}], "reference": "câu trả lời mẫu",
+           "outputs": {"<key>": "câu model sinh"},
+           "scores": {"<key>": {"rouge_l": 0.5, "exact": false}}}]}
+```
+
+`rouge_l`: F1 theo LCS trên từ (chữ thường, bỏ dấu câu, giữ dấu tiếng Việt), 0-1. `exact`: khớp sau chuẩn hoá.
+
 ## Dừng
 
 Platform yêu cầu dừng bằng SIGINT, sau 5 giây chưa thoát thì SIGKILL. Runtime dừng ngay, ghi `status.json` với

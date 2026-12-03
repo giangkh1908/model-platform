@@ -116,12 +116,18 @@ runtime/finetune/
     runner.py             vòng train chung và vòng chấm golden chung
     cli.py                đọc dòng lệnh, chọn kỹ thuật, ghi lỗi vào status.json (mã 1; sai cú pháp mã 2)
     classify_metrics.py   chỉ số phân loại (acc, macro_f1, ece, ngưỡng...)
-    techniques/           mỗi kỹ thuật một file (decider.py), đăng ký trong __init__.py
+    lora.py               nạp model HF + gắn LoRA / QLoRA, dùng chung cho các kỹ thuật HF
+    chat_data.py          labels theo lượt assistant, ROUGE-L / exact (thuần Python)
+    techniques/           mỗi kỹ thuật một file (decider.py, chat_sft.py), đăng ký trong __init__.py
 ```
 
 - Phần chung chỉ dùng thư viện chuẩn; import nặng (torch, thư viện kỹ thuật) đặt trong hàm để `--list` và test chạy được trên máy không có GPU. Tương thích Python 3.10.
 - Không cần `pip install`: `run.py` import `finetune_runtime` từ chính thư mục của nó. WSL thấy file ở `/mnt/c/.../model-platform/runtime/finetune/run.py`.
 - Mỗi kỹ thuật chạy bằng python của một venv có thư viện của nó (ngoài repo); backend chọn qua `FinetuneTask.runtime_python`. Decider dùng `DECIDER_VENV` trong `backend/config.py`. Kỹ thuật cần thư viện khác thì tạo venv riêng (`python3 -m venv ~/model-platform/runtimes/<id>/.venv`) rồi khai báo python đó làm `runtime_python`.
+- `chat_sft` (LoRA / QLoRA cho model chat) dùng chung venv decider (`CHAT_PY = DECIDER_PY` trong `backend/config.py`), venv này đã có torch, transformers, peft, accelerate nên LoRA chạy được ngay. QLoRA cần thêm bitsandbytes (khoảng 100 MB, chưa cài):
+  ```
+  ~/model-platform/runtimes/decider/.venv/bin/pip install bitsandbytes
+  ```
 - Chạy thử trong WSL:
   ```
   wsl -d Ubuntu -- <venv>/bin/python /mnt/c/Users/KimHo/coding/model-platform/runtime/finetune/run.py --list

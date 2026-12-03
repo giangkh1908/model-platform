@@ -1,9 +1,130 @@
 // Giao diện riêng của loại fine-tune "decider" (intent + gate): cài đặt interface TaskUI (finetune/tasks.ts).
-import { useState } from "react";
+import { useEffect, useState } from "react";
+import { listPrompts } from "../api/prompts.ts";
 import { Chip } from "../components/ui.tsx";
+import { LIST_POLL_MS } from "../config/app.ts";
 import { formatMetric } from "../lib/format.ts";
-import type { EvalModelResult, EvalReportData, ThresholdRates } from "../types/api.ts";
+import type { BuildRow, BuildSpec, BuildStats, DeciderReport, DeciderRow, DeciderSpec, EvalModelResult, EvalReportData, PromptRef, ThresholdRates } from "../types/api.ts";
+import { LabelTable, useList, type LabelRow } from "./common.tsx";
 import LineChart from "./LineChart.tsx";
+import { PromptList, PromptPicker } from "./PromptPicker.tsx";
+import type { BuildSpecFormProps } from "./tasks.ts";
+
+export const buildIntro =
+  "Một bộ quyết định = 1 system + các intent (chọn một) + các gate (có/không). Mỗi prompt chọn theo phiên bản, hoặc theo nhãn dev / prod để lấy " +
+  "phiên bản đang mang nhãn đó; build ghi lại số phiên bản cụ thể đã dùng. Mỗi câu của dataset thành một dòng \"như thật\": câu người dùng, " +
+  "lịch sử, nhãn intent, nhãn từng gate.";
+
+export const examplesNote =
+  "Runtime ghép: system + policy các intent + policy các gate + câu người dùng thành state (phần dùng chung đặt đầu để serving cache được), câu " +
+  "hỏi intent chỉ ghi tên, mỗi gate một câu có/không.";
+
+function definedRefs(refs: (PromptRef | null)[]): PromptRef[] {
+  return refs.filter((r): r is PromptRef => r !== null);
+}
+
+/** Chọn 1 system + các intent + các gate; trả các khoá system / intents / gates cho body tạo build. */
+export function BuildSpecForm({ initial, onChange }: BuildSpecFormProps) {
+  const { items: systems } = useList(() => listPrompts("system"), LIST_POLL_MS);
+  const { items: intentItems } = useList(() => listPrompts("intent"), LIST_POLL_MS);
+  const { items: gateItems } = useList(() => listPrompts("gate"), LIST_POLL_MS);
+  const [system, setSystem] = useState<PromptRef | null>(initial?.system ?? null);
+  const [intents, setIntents] = useState<(PromptRef | null)[]>(initial?.intents ?? []);
+  const [gates, setGates] = useState<(PromptRef | null)[]>(initial?.gates ?? []);
+  const chosenIntents = definedRefs(intents);
+  const chosenGates = definedRefs(gates);
+
+  let problem = "";
+  if (!system?.id) problem = "Chọn system.";
+  else if (!chosenIntents.length && !chosenGates.length) problem = "Chọn ít nhất một intent hoặc một gate.";
+  const key = JSON.stringify([system, chosenIntents, chosenGates, problem]);
+  useEffect(() => {
+    onChange({ body: { system, intents: chosenIntents, gates: chosenGates }, problem });
+    // key gói mọi giá trị trên; onChange của cha là setState ổn định.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [key]);
+
+  if (!systems || !intentItems || !gateItems) return <span className="small muted">Đang tải prompt…</span>;
+  return (
+    <>
+      <div className="subhead">1. System</div>
+      {systems.length === 0 && <span className="small muted">Chưa có system: tạo ở mục Prompt.</span>}
+      <PromptPicker items={systems} value={system} placeholder="-- System --" onChange={setSystem} />
+
+      <div className="subhead">2. Intent (chọn một trong số này)</div>
+      <PromptList items={intentItems} refs={intents} onChange={setIntents} addLabel="Thêm intent" emptyText="Không có: chỉ train gate." />
+
+      <div className="subhead">3. Gate (mỗi gate một câu có/không)</div>
+      <PromptList items={gateItems} refs={gates} onChange={setGates} addLabel="Thêm gate" emptyText="Không có: chỉ train intent." />
+    </>
+  );
+}
+
+export function BuildStatsExtra({ stats }: { stats: BuildStats }) {
+  const warnings: string[] = [];
+  if (stats.conflicts) warnings.push(`${stats.conflicts} câu giống nhau nhưng khác nhãn intent: nên kiểm tra lại nhãn.`);
+  const missing = stats.missing_in_val.filter((k) => k);
+  if (missing.length) warnings.push(`${missing.length} intent không có câu nào trong val: ${missing.join(", ")}.`);
+  if (stats.dropped_no_label) warnings.push(`${stats.dropped_no_label} câu bị bỏ vì không còn nhãn nào thuộc các intent / gate đã chọn.`);
+  const intents: LabelRow[] = stats.strata.filter((s) => s.key);
+  const gates = stats.gates ?? [];
+  return (
+    <>
+      {warnings.map((w) => (
+        <div key={w} className="notice warn">
+          {w}
+        </div>
+      ))}
+      {intents.length > 0 && (
+        <details>
+          <summary className="small muted">Phân bố {intents.length} intent giữa train và val</summary>
+          <LabelTable
+            rows={intents}
+            columns={[
+              ["total", "Tổng"],
+              ["train", "Train"],
+              ["val", "Val"],
+            ]}
+          />
+        </details>
+      )}
+      {gates.length > 0 && (
+        <details>
+          <summary className="small muted">Số câu dính / không dính từng gate</summary>
+          <LabelTable
+            rows={gates}
+            columns={[
+              ["train_true", "Train dính"],
+              ["train_false", "Train không"],
+              ["val_true", "Val dính"],
+              ["val_false", "Val không"],
+            ]}
+          />
+        </details>
+      )}
+    </>
+  );
+}
+
+function isDeciderRow(row: BuildRow): row is DeciderRow {
+  return "input" in row;
+}
+
+function isDeciderSpec(spec: BuildSpec): spec is DeciderSpec {
+  return "intents" in spec;
+}
+
+/** Đúng thứ serving sẽ hỏi (câu, lịch sử, các câu hỏi theo spec) cộng đáp án. */
+export function ExampleRow({ row, spec }: { row: BuildRow; spec: BuildSpec }) {
+  if (!isDeciderRow(row) || !isDeciderSpec(spec)) return null;
+  const questions: Record<string, string | string[]> = {};
+  if (spec.intents.length) questions.intent = spec.intents.map((x) => x.key);
+  for (const g of spec.gates) questions[`gate_${g.key}`] = "có / không";
+  const labels: Record<string, string | boolean | null> = { intent: row.intent };
+  for (const [key, value] of Object.entries(row.gates)) labels[`gate_${key}`] = value;
+  const request = { input: row.input, history: row.history || undefined, questions, labels };
+  return <pre className="code">{JSON.stringify(request, null, 2)}</pre>;
+}
 
 // Xếp hạng: accuracy cao hơn trước, bằng nhau thì macro-F1.
 function ranked(models: EvalModelResult[]): EvalModelResult[] {
@@ -262,7 +383,7 @@ function GateTable({ models, selectedModel }: { models: EvalModelResult[]; selec
   );
 }
 
-export function EvalReport({ report }: { report: EvalReportData }) {
+function DeciderEvalReport({ report }: { report: DeciderReport }) {
   const models = ranked(report.models);
   const [selected, setSelected] = useState(models[0].key);
   const selectedModel = models.find((m) => m.key === selected) || models[0];
@@ -293,4 +414,9 @@ export function EvalReport({ report }: { report: EvalReportData }) {
       <GateTable models={models} selectedModel={selectedModel} />
     </div>
   );
+}
+
+export function EvalReport({ report }: { report: EvalReportData }) {
+  if (report.task === "chat_sft") return null;
+  return <DeciderEvalReport report={report} />;
 }

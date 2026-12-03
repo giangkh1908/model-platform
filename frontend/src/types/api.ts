@@ -288,13 +288,15 @@ export interface Field {
 export interface Param {
   key: string;
   label: string;
-  default: number | boolean;
+  default: number | boolean | string;
   min: number;
   max: number;
   step: number;
   hint: string;
-  kind: "number" | "bool";
+  kind: "number" | "bool" | "select";
   advanced: boolean;
+  /** kind "select": các giá trị được chọn. */
+  choices: string[];
 }
 
 export interface Chart {
@@ -305,14 +307,25 @@ export interface Chart {
   hint: string;
 }
 
+/** Một định dạng file dữ liệu loại fine-tune nhận (backend: formats.py). fields rỗng = cấu trúc cố định, không chọn cột. */
+export interface DataFormatInfo {
+  id: string;
+  name: string;
+  description: string;
+  sample_kind: string;
+  fields: Field[];
+  example_rows: Record<string, unknown>[];
+}
+
 export interface Task {
   id: string;
   name: string;
   description: string;
-  fields: Field[];
+  sample_kind: string;
+  /** Định dạng đầu tiên là mặc định. */
+  formats: DataFormatInfo[];
   params: Param[];
   charts: Chart[];
-  example_rows: Record<string, unknown>[];
   base_models: string[];
 }
 
@@ -332,7 +345,7 @@ export interface Source {
   role: "train" | "eval";
 }
 
-export type ParamValues = Record<string, number | boolean | "">;
+export type ParamValues = Record<string, number | boolean | string>;
 
 export interface Dataset {
   id: string;
@@ -342,6 +355,8 @@ export interface Dataset {
   created: number;
   file: string;
   format: string;
+  /** Id định dạng dữ liệu; vắng ở dataset cũ = định dạng đầu của loại. */
+  data_format?: string;
   mapping: Record<string, string>;
   rows: number;
   invalid: number;
@@ -349,26 +364,44 @@ export interface Dataset {
   labels: { key: string; count: number }[];
 }
 
-export interface Spec {
+/** task_config của build decider. */
+export interface DeciderSpec {
   system: { name: string; version: number; selected_by: string; text: string; intent_question: string };
   intents: { key: string; name: string; version: number; selected_by: string; policy: string }[];
   gates: { key: string; name: string; version: number; selected_by: string; policy: string; question: string }[];
 }
 
-export interface SpecTitle {
-  system: string;
-  intents: string;
-  gates: string;
+/** task_config của build chat_sft: system chung (tuỳ chọn). */
+export interface ChatSpec {
+  system: { name: string; version: number; selected_by: string; text: string } | null;
 }
 
-/** Một dòng "như thật" của build. */
-export interface BuildRow {
+export type BuildSpec = DeciderSpec | ChatSpec;
+
+/** Nhãn -> "<tên>@v<N>, ...": các prompt đã dùng, do loại fine-tune quyết định nhãn. */
+export type SpecTitle = Record<string, string>;
+
+export interface ChatMessage {
+  role: "system" | "user" | "assistant";
+  content: string;
+}
+
+/** Một dòng "như thật" của build decider. */
+export interface DeciderRow {
   input: string;
   history: unknown;
   intent: string | null;
   gates: Record<string, boolean>;
   dataset?: string;
 }
+
+/** Một dòng build chat_sft (system của build đã chèn vào messages). */
+export interface ChatRow {
+  messages: ChatMessage[];
+  dataset?: string;
+}
+
+export type BuildRow = DeciderRow | ChatRow;
 
 export interface BuildStats {
   train: number;
@@ -382,23 +415,37 @@ export interface BuildStats {
   dropped_no_label: number;
   missing_in_val: string[];
   strata: { key: string; total: number; train: number; val: number }[];
-  gates: { key: string; train_true: number; train_false: number; val_true: number; val_false: number }[];
   max_chars: number;
   avg_chars: number;
+  /** decider */
+  gates?: { key: string; train_true: number; train_false: number; val_true: number; val_false: number }[];
+  /** chat_sft */
+  avg_turns?: number;
+  with_system?: number;
 }
 
+/** Tham chiếu đã chọn khi tạo build: các khoá spec_ref_keys của loại + dataset. */
+export interface BuildRefs {
+  datasets: string[];
+  eval_datasets: string[];
+  /** decider, chat_sft (null = không có system chung) */
+  system?: PromptRef | null;
+  /** decider */
+  intents?: PromptRef[];
+  gates?: PromptRef[];
+}
+
+/** Body phẳng: phần chung + các khoá riêng của loại (do BuildSpecForm của TaskUI trả về). */
 export interface BuildBody {
   task: string;
   name?: string;
   note?: string;
-  system: PromptRef | null;
-  intents: PromptRef[];
-  gates: PromptRef[];
   datasets: string[];
   eval_datasets: string[];
   dedupe: boolean;
   val_percent: number;
   split_seed: number;
+  [specKey: string]: unknown;
 }
 
 export interface Build {
@@ -408,18 +455,18 @@ export interface Build {
   task: string;
   created: number;
   manifest: { spec_title: SpecTitle; datasets: { id: string; name: string; rows: number }[]; eval_datasets: { id: string; name: string; rows: number }[] };
-  task_config: Spec;
+  task_config: BuildSpec;
   dedupe: boolean;
   val_percent: number;
   split_seed: number;
   note: string;
   stats: BuildStats;
   has_eval: boolean;
-  refs: { system: PromptRef; intents: PromptRef[]; gates: PromptRef[]; datasets: string[]; eval_datasets: string[] };
+  refs: BuildRefs;
 }
 
 export interface BuildPreview extends BuildStats {
-  spec: Spec;
+  spec: BuildSpec;
   spec_title: SpecTitle;
   examples: BuildRow[];
 }
@@ -449,8 +496,8 @@ export interface Job {
   state: RunState;
   base_model: string;
   output_dir: string;
-  params: Record<string, number | boolean>;
-  task_config: Spec;
+  params: Record<string, number | boolean | string>;
+  task_config: BuildSpec;
   build: { id: string; title: string; train: number; val: number; has_eval: boolean };
   registered_model: string | null;
   mlflow_run_id?: string;
@@ -546,10 +593,38 @@ export interface EvalModelResult {
   gates?: Record<string, GateResult>;
 }
 
-export interface EvalReportData {
+/** report.json của eval decider. */
+export interface DeciderReport {
+  task?: "decider";
   n: number;
   models: EvalModelResult[];
 }
+
+export interface ChatModelResult {
+  key: string;
+  name: string;
+  kind: "base" | "adapter";
+  leaked: number;
+  summary: { rouge_l: number; exact: number; avg_words: number; n: number };
+}
+
+export interface ChatEvalRow {
+  /** Hội thoại tới trước câu trả lời cuối (không gồm câu trả lời mẫu). */
+  prompt: ChatMessage[];
+  reference: string;
+  outputs: Record<string, string>;
+  scores: Record<string, { rouge_l: number; exact: boolean }>;
+}
+
+/** report.json của eval chat_sft. */
+export interface ChatReport {
+  task: "chat_sft";
+  models: ChatModelResult[];
+  rows: ChatEvalRow[];
+}
+
+/** Phân biệt bằng `task` (decider có thể vắng). */
+export type EvalReportData = DeciderReport | ChatReport;
 
 export interface EvalDetail {
   eval: EvalRun;

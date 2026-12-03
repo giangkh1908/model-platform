@@ -1,6 +1,6 @@
 """Dataset: dữ liệu gốc đã chọn cột, kèm loại nguồn (SFT để train, Eval để chấm, xem sources.py).
 Build ghép dataset với template + policy; dataset không dùng trực tiếp để train hay eval.
-data/finetune/datasets/<id>/: meta.json, rows.jsonl (mẫu đã chuẩn hoá theo FinetuneTask.fields)."""
+data/finetune/datasets/<id>/: meta.json, rows.jsonl (mẫu chuẩn do định dạng dữ liệu `data_format` tạo ra, xem formats.py)."""
 
 from __future__ import annotations
 
@@ -27,13 +27,15 @@ def create(body: dict) -> dict:
     task = task_of(body.get("task", ""))
     source = source_of(body.get("source", ""))
     up = load_upload(body.get("upload_id", ""))
-    samples, errors = data.to_samples(task, up["rows"], body.get("mapping") or {})
+    fmt = task.format_of(body.get("data_format"))
+    samples, errors = data.to_samples(fmt, up["rows"], body.get("mapping") or {})
     if not samples:
         first = errors[0]
         raise ValueError(f"Không có dòng hợp lệ nào. Lỗi đầu tiên: dòng {first['row']}: {first['reason']}.")
     meta = DATASETS.create({
         "id": make_id(body.get("name") or up["name"]), "name": clean_name(body.get("name"), up["name"]),
         "task": task.id, "source": source.id, "created": time.time(), "file": up["name"], "format": up["format"],
+        "data_format": fmt.id,
         "mapping": body.get("mapping"), "rows": len(samples), "invalid": len(errors),
         "errors": errors[:data.MAX_SHOWN_ERRORS], "labels": label_counts(task, samples),
     })

@@ -421,3 +421,11 @@ table.data tr.clickable:hover td { background: var(--surface-2); }
 .row.nowrap { white-space: nowrap; }
 .entry-row { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.2fr) 32px; gap: 8px; align-items: center; }
 @media (max-width: 720px) { .entry-row { grid-template-columns: 1fr; } }
+
+/* Hội thoại gọn (chat_sft): ví dụ build, câu hỏi trong báo cáo eval */
+.convo { display: grid; gap: 6px; min-width: 0; }
+.convo-msg { display: grid; gap: 2px; padding: 7px 11px; border-radius: 10px; border: 1px solid var(--border); background: var(--surface-2); min-width: 0; }
+.convo-msg.user { background: color-mix(in srgb, var(--accent) 10%, transparent); }
+.convo-msg.assistant { border-color: color-mix(in srgb, var(--accent) 55%, var(--border)); border-left-width: 3px; background: var(--surface); }
+.convo-role { font-size: 11px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.05em; color: var(--muted); }
+.convo-text { white-space: pre-wrap; word-break: break-word; }

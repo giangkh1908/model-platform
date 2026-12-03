@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from fastapi import APIRouter
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 
 from ..finetune import builds as ft_builds
 from ..finetune import datasets as ft_datasets
@@ -37,10 +37,12 @@ class DatasetBody(BaseModel):
     source: str
     name: str = ""
     upload_id: str
-    mapping: dict[str, str]
+    data_format: str | None = None  # None: định dạng đầu tiên của loại fine-tune
+    mapping: dict[str, str] = Field(default_factory=dict)
 
 
 class BuildBody(BaseModel):
+    model_config = ConfigDict(extra="allow")  # khoá riêng của loại fine-tune (FinetuneTask.spec_ref_keys)
     task: str
     name: str = ""
     note: str = ""

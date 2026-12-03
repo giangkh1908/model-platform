@@ -9,7 +9,7 @@ import json
 import random
 from collections import Counter
 
-from .base import FinetuneTask
+from .base import DataFormat, FinetuneTask
 
 MAX_BYTES = 50 * 1024 * 1024
 PREVIEW_ROWS = 8
@@ -88,15 +88,15 @@ def columns_of(rows: list[dict]) -> list[str]:
     return list(seen)
 
 
-def to_samples(task: FinetuneTask, rows: list[dict], mapping: dict[str, str]) -> tuple[list[dict], list[dict]]:
+def to_samples(fmt: DataFormat, rows: list[dict], mapping: dict[str, str]) -> tuple[list[dict], list[dict]]:
     """Áp mapping cột cho mọi dòng. Trả về (mẫu hợp lệ, lỗi theo dòng)."""
-    for f in task.fields:
+    for f in fmt.fields:
         if f.required and not mapping.get(f.key):
             raise ValueError(f"Chưa chọn cột cho \"{f.label}\".")
     samples, errors = [], []
     for i, row in enumerate(rows, 1):
         try:
-            samples.append(task.to_sample(row, mapping))
+            samples.append(fmt.to_sample(row, mapping))
         except ValueError as e:
             errors.append({"row": i, "reason": str(e)})
     return samples, errors

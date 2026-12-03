@@ -4,6 +4,7 @@ from backend.finetune import data
 from backend.finetune.decider import DeciderTask
 
 TASK = DeciderTask()
+FORMAT = TASK.format_of(None)
 
 
 def samples(n: int, labels=("a", "b")) -> list[dict]:
@@ -46,8 +47,8 @@ def test_parse_csv():
 
 def test_to_samples_requires_mapping_and_collects_row_errors():
     with pytest.raises(ValueError, match="Chưa chọn cột"):
-        data.to_samples(TASK, [], {"intent": "l"})
-    good, errors = data.to_samples(TASK, [{"t": "x", "l": "a"}, {"t": "", "l": "a"}], {"input": "t", "intent": "l"})
+        data.to_samples(FORMAT, [], {"intent": "l"})
+    good, errors = data.to_samples(FORMAT, [{"t": "x", "l": "a"}, {"t": "", "l": "a"}], {"input": "t", "intent": "l"})
     assert good == [{"input": "x", "history": "", "intent": "a", "gates": None}]
     assert errors == [{"row": 2, "reason": "thiếu câu của người dùng"}]
 

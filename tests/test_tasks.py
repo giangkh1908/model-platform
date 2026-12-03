@@ -5,6 +5,7 @@ from backend.hf import parse_repo
 from backend.runner import clean_options
 
 TASK = DeciderTask()
+FORMAT = TASK.format_of(None)
 MAPPING = {"input": "t", "intent": "i", "gates": "g", "history": "h"}
 SPEC = {"system": {"name": "cskh", "version": 1, "text": "Bạn là CSKH"},
         "intents": [{"key": "thanh_toan"}, {"key": "van_chuyen"}],
@@ -34,16 +35,16 @@ def test_split_keys(value, expected):
 
 def test_to_sample():
     row = {"t": " Gửi OTP đi ", "i": "", "g": "lua_dao", "h": "user: chào"}
-    assert TASK.to_sample(row, MAPPING) == {"input": "Gửi OTP đi", "history": "user: chào", "intent": None,
+    assert FORMAT.to_sample(row, MAPPING) == {"input": "Gửi OTP đi", "history": "user: chào", "intent": None,
                                              "gates": ["lua_dao"]}
-    assert TASK.to_sample({"t": "x", "i": "thanh_toan"}, {"input": "t", "intent": "i"}) == {
+    assert FORMAT.to_sample({"t": "x", "i": "thanh_toan"}, {"input": "t", "intent": "i"}) == {
         "input": "x", "history": "", "intent": "thanh_toan", "gates": None}
     with pytest.raises(ValueError, match="Intent hoặc cột Gate"):
-        TASK.to_sample({"t": "x"}, {"input": "t"})
+        FORMAT.to_sample({"t": "x"}, {"input": "t"})
     with pytest.raises(ValueError, match="thiếu nhãn intent"):
-        TASK.to_sample({"t": "x", "i": ""}, {"input": "t", "intent": "i"})
+        FORMAT.to_sample({"t": "x", "i": ""}, {"input": "t", "intent": "i"})
     with pytest.raises(ValueError, match="thiếu câu"):
-        TASK.to_sample({"t": " ", "i": "a"}, {"input": "t", "intent": "i"})
+        FORMAT.to_sample({"t": " ", "i": "a"}, {"input": "t", "intent": "i"})
 
 
 def test_make_rows_labels_follow_spec():

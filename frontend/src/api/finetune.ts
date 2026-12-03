@@ -51,6 +51,7 @@ export function createDataset(body: {
   source: string;
   name: string;
   upload_id: string;
+  data_format: string;
   mapping: Record<string, string>;
 }): Promise<Dataset & Message> {
   return request("/api/finetune/datasets", { body });

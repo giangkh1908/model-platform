@@ -40,6 +40,8 @@ MODELS_DIR = f"{HOME}/model-platform/models"
 # Runtime decider-ai (Mapika/decider-*): venv này cũng cung cấp CLI hf để tải model và python cho fine-tune decider.
 DECIDER_VENV = f"{HOME}/model-platform/runtimes/decider/.venv"
 DECIDER_PY = f"{DECIDER_VENV}/bin/python"
+# Fine-tune chat dùng chung venv decider: đã có torch, transformers, peft, accelerate. QLoRA cần thêm bitsandbytes.
+CHAT_PY = DECIDER_PY
 HF = f"{DECIDER_VENV}/bin/hf"
 VLLM_BIN = f"{HOME}/model-platform/runtimes/vllm/.venv/bin/vllm"
 LLAMA_DIR = f"{HOME}/model-platform/runtimes/llama.cpp/current/llama-b12600"

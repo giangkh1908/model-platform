@@ -3,9 +3,10 @@
 from __future__ import annotations
 
 from .base import FinetuneTask
+from .chat import ChatSftTask
 from .decider import DeciderTask
 
-TASKS: dict[str, FinetuneTask] = {t.id: t for t in (DeciderTask(),)}
+TASKS: dict[str, FinetuneTask] = {t.id: t for t in (DeciderTask(), ChatSftTask())}
 
 
 def task_of(task_id: str) -> FinetuneTask:

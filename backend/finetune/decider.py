@@ -7,9 +7,12 @@ câu hỏi intent là `choice`, mỗi gate một câu `noul`; mỗi câu ngườ
 
 from __future__ import annotations
 
+from collections import Counter
+
 from ..config import DECIDER_PY
-from .base import Field, FinetuneTask, Param
+from .base import DataFormat, Field, FinetuneTask, Param
 from .data import norm_text
+from .prompts import ref_title, resolve_ref
 
 MAX_INTENTS = 255  # giới hạn số lựa chọn của câu hỏi choice trong decider-ai
 MAX_GATES = 32
@@ -28,12 +31,11 @@ def spec_keys(spec: dict) -> tuple[list[str], list[str]]:
     return [i["key"] for i in spec.get("intents", [])], [g["key"] for g in spec.get("gates", [])]
 
 
-class DeciderTask(FinetuneTask):
-    id = "decider"
-    name = "Decider (intent + gate)"
-    description = ("Dạy decider một bộ quyết định: system + các intent (chọn một) + các gate (có/không). "
-                   "Mỗi câu trả lời kèm độ tin cậy, dùng ngưỡng để quyết định tự động hay chuyển người.")
-    runtime_python = DECIDER_PY
+class DeciderColumnsFormat(DataFormat):
+    id = "decider_columns"
+    name = "Cột: câu, intent, gate"
+    description = "Bảng (CSV, JSONL…) có cột câu của người dùng và cột nhãn intent / gate; chọn cột ở dưới."
+    sample_kind = "label"
     fields = (
         Field("input", "Câu của người dùng", "Nội dung model phải xét."),
         Field("intent", "Intent", "Tên intent đúng (trùng tên prompt intent, vd. thanh_toan). Ô trống = không gán.",
@@ -42,20 +44,6 @@ class DeciderTask(FinetuneTask):
               "ô trống = không dính gate nào.", required=False),
         Field("history", "Lịch sử hội thoại", "Các lượt trước (chuỗi, hoặc JSON [{role, content}]).", required=False),
     )
-    params = (
-        Param("lora_r", "LoRA rank", 16, 4, 128, 4,
-              "Số chiều của LoRA. Lớn hơn học được nhiều hơn nhưng tốn VRAM hơn (Mapika dùng 64).", advanced=True),
-        Param("lora_alpha", "LoRA alpha", 32, 1, 256, 1, "Thường gấp đôi rank.", advanced=True),
-        Param("label_smoothing", "Label smoothing", 0.0, 0, 0.5, 0.01,
-              "Giảm độ tự tin thái quá; thử 0.05 nếu ECE cao.", advanced=True),
-        Param("target_precision", "Precision mục tiêu", 0.9, 0.5, 1, 0.01,
-              "Ngưỡng tự động của intent được chọn trên val sao cho phần tự động đúng ít nhất từng này."),
-        Param("max_length", "Độ dài tối đa (token)", 4096, 256, 8192, 256,
-              "State (system + policy + lịch sử + câu) + câu hỏi. Dài hơn sẽ báo lỗi.", advanced=True),
-        Param("eval_batch_size", "Batch size khi chấm", 16, 1, 128, 1, advanced=True),
-    )
-    # Model 4B chỉ vừa 12 GB khi batch nhỏ; giữ batch hiệu dụng 16 bằng gradient accumulation.
-    defaults = {"lr": 1e-4, "epochs": 2, "batch_size": 1, "grad_accum": 16}
     example_rows = (
         {"input": "Tôi chuyển khoản rồi mà đơn vẫn báo chưa thanh toán", "intent": "thanh_toan", "gates": ""},
         {"input": "Shipper không gọi cho tôi, tôi muốn gặp người thật", "intent": "van_chuyen", "gates": "chuyen_nguoi"},
@@ -74,6 +62,70 @@ class DeciderTask(FinetuneTask):
         if not intent and gates is None:
             raise ValueError("thiếu nhãn intent")
         return {"input": text, "history": history, "intent": intent or None, "gates": gates}
+
+
+
+class DeciderTask(FinetuneTask):
+    id = "decider"
+    name = "Decider (intent + gate)"
+    description = ("Dạy decider một bộ quyết định: system + các intent (chọn một) + các gate (có/không). "
+                   "Mỗi câu trả lời kèm độ tin cậy, dùng ngưỡng để quyết định tự động hay chuyển người.")
+    runtime_python = DECIDER_PY
+    sample_kind = "label"
+    formats = (DeciderColumnsFormat(),)
+    spec_ref_keys = ("system", "intents", "gates")
+    params = (
+        Param("lora_r", "LoRA rank", 16, 4, 128, 4,
+              "Số chiều của LoRA. Lớn hơn học được nhiều hơn nhưng tốn VRAM hơn (Mapika dùng 64).", advanced=True),
+        Param("lora_alpha", "LoRA alpha", 32, 1, 256, 1, "Thường gấp đôi rank.", advanced=True),
+        Param("label_smoothing", "Label smoothing", 0.0, 0, 0.5, 0.01,
+              "Giảm độ tự tin thái quá; thử 0.05 nếu ECE cao.", advanced=True),
+        Param("target_precision", "Precision mục tiêu", 0.9, 0.5, 1, 0.01,
+              "Ngưỡng tự động của intent được chọn trên val sao cho phần tự động đúng ít nhất từng này."),
+        Param("max_length", "Độ dài tối đa (token)", 4096, 256, 8192, 256,
+              "State (system + policy + lịch sử + câu) + câu hỏi. Dài hơn sẽ báo lỗi.", advanced=True),
+        Param("eval_batch_size", "Batch size khi chấm", 16, 1, 128, 1, advanced=True),
+    )
+    # Model 4B chỉ vừa 12 GB khi batch nhỏ; giữ batch hiệu dụng 16 bằng gradient accumulation.
+    defaults = {"lr": 1e-4, "epochs": 2, "batch_size": 1, "grad_accum": 16}
+    def assemble_spec(self, body: dict) -> dict:
+        system = resolve_ref("system", body.get("system"))
+        intents = [resolve_ref("intent", r) for r in body.get("intents") or []]
+        gates = [resolve_ref("gate", r) for r in body.get("gates") or []]
+        for kind, items in (("intent", intents), ("gate", gates)):
+            names = [p["name"] for p in items]
+            if len(names) != len(set(names)):
+                raise ValueError(f"Mỗi {kind} chỉ chọn một lần.")
+        return {
+            "system": {"name": system["name"], "version": system["version"], "selected_by": system["selected_by"],
+                       "text": system["content"]["text"], "intent_question": system["content"].get("intent_question", "")},
+            "intents": [{"key": p["name"], "name": p["name"], "version": p["version"], "selected_by": p["selected_by"],
+                         "policy": p["content"]["text"]} for p in intents],
+            "gates": [{"key": p["name"], "name": p["name"], "version": p["version"], "selected_by": p["selected_by"],
+                       "policy": p["content"]["text"], "question": p["content"].get("question", "")} for p in gates],
+        }
+
+    def spec_title(self, spec: dict) -> dict[str, str]:
+        return {
+            "system": ref_title(spec["system"]),
+            "intents": ", ".join(ref_title(i) for i in spec["intents"]),
+            "gates": ", ".join(ref_title(g) for g in spec["gates"]),
+        }
+
+    def sample_text(self, row: dict) -> str:
+        return row["input"]
+
+    def build_stats(self, spec: dict, train: list[dict], val: list[dict]) -> dict:
+        """Số câu dính / không dính từng gate ở train và val (câu không gán gate thì không tính)."""
+        gates = []
+        for g in spec["gates"]:
+            key = g["key"]
+            counts = {}
+            for part, rows in (("train", train), ("val", val)):
+                c = Counter(r["gates"][key] for r in rows if key in r["gates"])
+                counts[f"{part}_true"], counts[f"{part}_false"] = c[True], c[False]
+            gates.append({"key": key, **counts})
+        return {"gates": gates}
 
     def group_key(self, sample: dict) -> str:
         return norm_text(sample["input"])

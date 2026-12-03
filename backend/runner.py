@@ -73,6 +73,17 @@ def update_model(mid: str, options: dict | None = None, mode: str | None = None)
     return m
 
 
+VLLM_LORA_RANKS = (8, 16, 32, 64, 128, 256)  # vLLM chỉ nhận các giá trị này cho --max-lora-rank
+
+
+def lora_rank_limit(rank: int) -> int:
+    """Giá trị --max-lora-rank nhỏ nhất của vLLM mà không nhỏ hơn rank của adapter."""
+    for limit in VLLM_LORA_RANKS:
+        if limit >= rank:
+            return limit
+    raise ValueError(f"vLLM không chạy được adapter LoRA rank {rank} (tối đa {VLLM_LORA_RANKS[-1]}).")
+
+
 def launch_script(m: dict, opt: dict, port: int) -> str:
     path, rt = m["path"], m["runtime"]
     if rt == "decider":
@@ -90,11 +101,17 @@ def launch_script(m: dict, opt: dict, port: int) -> str:
         extra = {"embed": " --runner pooling --convert embed",
                  "rerank": " --runner pooling --convert classify"}.get(mode_of(m), "")
         target = path
+        served = m["id"]
         if m.get("file"):  # GGUF: vLLM cần tokenizer và config của model gốc
             target = f"{path}/{m['file']}"
             extra += f" --tokenizer {q(path + '/hf')} --hf-config-path {q(path + '/hf')}"
+        if m.get("lora_base"):  # adapter LoRA: phục vụ model gốc, adapter nạp thêm dưới tên của mục này
+            target = m["lora_base"]
+            served = f"{m['id']}__base"
+            extra += (f" --enable-lora --max-lora-rank {lora_rank_limit(int(m.get('lora_rank') or 16))}"
+                      f" --lora-modules {q(m['id'] + '=' + path)}")
         return (f"exec env PYTHONUNBUFFERED=1 TRITON_DEFAULT_FP_FUSION=1 {VLLM_BIN} serve {q(target)} "
-                f"--served-model-name {q(m['id'])} --host 127.0.0.1 --port {port} "
+                f"--served-model-name {q(served)} --host 127.0.0.1 --port {port} "
                 f"--gpu-memory-utilization {gu} --max-model-len {ctx}{extra}")
     if rt == "vieneu":
         return (f"exec env PYTHONUNBUFFERED=1 HF_HUB_CACHE={q(path + '/hf')} {VIENEU_PY} {TTS_SERVER} "

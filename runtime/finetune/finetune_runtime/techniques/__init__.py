@@ -4,6 +4,7 @@ Import ở đây không được kéo theo torch (run.py --list và test chạy 
 from __future__ import annotations
 
 from ..technique import Technique
+from .chat_sft import ChatSft
 from .decider import DeciderTechnique
 
-TECHNIQUES: dict[str, type[Technique]] = {t.id: t for t in (DeciderTechnique,)}
+TECHNIQUES: dict[str, type[Technique]] = {t.id: t for t in (DeciderTechnique, ChatSft)}
